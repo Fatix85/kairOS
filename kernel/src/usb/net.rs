@@ -159,7 +159,7 @@ pub fn attach(controller: &mut Controller, slot: u8, speed: Speed, configuration
                 let mut p = [0u8; 28];
                 controller.control(slot, 0xA1, 0x80, 0, control, &mut p)?;
                 let word = |at: usize| u16::from_le_bytes([p[at], p[at + 1]]) as usize;
-                placement = (word(18).clamp(1, 512), word(20));
+                placement = (word(20).clamp(1, 512), word(22));
                 let _ = controller.control(slot, 0x21, 0x86, 0, control, &mut (receive_size).to_le_bytes());
             }
             if offer.data.alternate != 0 {

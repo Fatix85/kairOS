@@ -30,7 +30,7 @@ PROMPT = b"kairos> "
 
 
 class Machine:
-    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound="", uefi=False, machine="", extra=""):
+    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound="", uefi=False, machine="", extra="", telephone=""):
         self.dir = tempfile.mkdtemp(prefix="kairos-test-")
         self.qmp_path = os.path.join(self.dir, "qmp.sock")
         if uefi:
@@ -73,6 +73,23 @@ class Machine:
         if machine and not uefi:
             cmd += ["-machine", f"pc,{machine}"]
         cmd += extra.split()
+        # A pretend telephone on USB (tools/telephone.py), on QEMU's network.
+        self.telephone = None
+        if telephone:
+            path = os.path.join(self.dir, "usb.sock")
+            ports = []
+            for _ in range(2):
+                probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                probe.bind(("127.0.0.1", 0))
+                ports.append(probe.getsockname()[1])
+                probe.close()
+            self.telephone = subprocess.Popen([sys.executable, str(ROOT / "tools" / "telephone.py"), telephone, path, *map(str, ports)])
+            while not os.path.exists(path):
+                time.sleep(0.05)
+            cmd += ["-device", "qemu-xhci,id=usb", "-chardev", f"socket,id=phone,path={path}",
+                    "-device", "usb-redir,chardev=phone,bus=usb.0,id=phone",
+                    "-netdev", "user,id=net", "-netdev", f"socket,id=wire,udp=127.0.0.1:{ports[0]},localaddr=127.0.0.1:{ports[1]}",
+                    "-netdev", "hubport,id=a,hubid=1,netdev=net", "-netdev", "hubport,id=b,hubid=1,netdev=wire"]
         if not allow_reboot:
             cmd.append("-no-reboot")
         if cpu:
@@ -187,6 +204,8 @@ class Machine:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        if self.telephone:
+            self.telephone.wait(5)
 
 
 def main():
@@ -205,6 +224,7 @@ def main():
     parser.add_argument("--sound", default="", help="add a sound card and record what it plays: FILE.wav[,CONTROLLER,CODEC]")
     parser.add_argument("--machine", default="", help="machine options, e.g. pit=off,pic=off")
     parser.add_argument("--extra", default="", help="more QEMU arguments, e.g. a different display")
+    parser.add_argument("--telephone", default="", help="a pretend telephone sharing its connection: ncm or rndis")
     parser.add_argument("--net", default="", help="network card model: e1000 or rtl8139")
     parser.add_argument("--keys", action="append", default=[],
                         help="command typed on the PS/2 keyboard instead of the serial port")
@@ -213,7 +233,7 @@ def main():
 
     machine = Machine(args.image, args.cpu, args.mem, args.arch, args.usb,
                       allow_reboot="reboot" in args.commands, net=args.net, sound=args.sound, uefi=args.uefi,
-                      machine=args.machine, extra=args.extra)
+                      machine=args.machine, extra=args.extra, telephone=args.telephone)
     ok = True
     try:
         if not machine.read_until(PROMPT, args.timeout):
@@ -238,6 +258,13 @@ def main():
                 else:
                     for chord in parts:
                         machine.press(*chord.split("+"))
+                continue
+            if command.startswith("%"):
+                # Emulator command: "%device_add driver=usb-kbd,id=k".
+                name, _, rest = command[1:].partition(" ")
+                reply = machine._qmp(name, **dict(pair.split("=", 1) for pair in rest.split(",") if pair))
+                if "error" in reply:
+                    print("emulator:", reply["error"]["desc"])
                 continue
             if command.startswith("@"):
                 # Mouse: "@move DX DY", "@click", "@down", "@up", "@shot FILE".
