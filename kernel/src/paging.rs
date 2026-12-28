@@ -332,6 +332,19 @@ pub fn init() {
     });
 }
 
+/// Map more of the screen's memory, for a larger picture. Must come before
+/// the first address space is made.
+pub fn extend_framebuffer(size: u32) -> bool {
+    let Some((phys, _)) = console::framebuffer() else {
+        return false;
+    };
+    let first = phys & ADDR_MASK_64;
+    let pages = ((phys - first) as u32 + size).div_ceil(PAGE_SIZE);
+    let flags = WRITABLE | if cpu::info().has_pat() { WRITE_COMBINING } else { 0 };
+    pages * PAGE_SIZE <= FB_WINDOW_SIZE
+        && (0..pages).all(|i| map_far(kernel_dir(), FB_WINDOW + i * PAGE_SIZE, first + (i * PAGE_SIZE) as u64, flags))
+}
+
 // --- device registers --------------------------------------------------------
 
 /// Map the registers of a device (memory-mapped I/O) into the kernel and

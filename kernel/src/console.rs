@@ -9,6 +9,7 @@
 //! console safe to use from several threads and from interrupt handlers.
 
 use crate::boot::BootInfo;
+use crate::memory;
 use crate::font::{self, GLYPH_H, GLYPH_W};
 use crate::port::outb;
 use crate::serial;
@@ -48,8 +49,8 @@ const PALETTE_VGA: [u8; COLORS] = [0x0, 0x7, 0x8, 0xE, 0xA, 0xC, 0xB, 0x1, 0xF, 
 
 // --- state -------------------------------------------------------------------
 
-const MAX_COLS: usize = 160;
-const MAX_ROWS: usize = 64;
+pub const MAX_COLS: usize = 320;
+pub const MAX_ROWS: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cell {
@@ -68,6 +69,95 @@ enum Mode {
     /// The grid lives in a desktop window; the window manager draws it.
     Window,
 }
+
+/// Rows that have scrolled off the top of the terminal window. A ring of
+/// rows as wide as the grid; made of whole memory frames, in two copies, so
+/// that everything can be laid out afresh when the window changes its width.
+struct History {
+    store: *mut Cell,
+    /// Per row: does its line continue on the next one?
+    continued: *mut bool,
+    spare: *mut Cell,
+    spare_continued: *mut bool,
+    /// Cells per copy; 0 when memory was too short for a history.
+    capacity: usize,
+    cols: usize,
+    first: usize,
+    count: usize,
+}
+
+impl History {
+    const NONE: History = History {
+        store: core::ptr::null_mut(),
+        continued: core::ptr::null_mut(),
+        spare: core::ptr::null_mut(),
+        spare_continued: core::ptr::null_mut(),
+        capacity: 0,
+        cols: 0, // zeros only, or the whole grid would go into the kernel file
+        first: 0,
+        count: 0,
+    };
+
+    fn allocate(cols: usize) -> History {
+        let free_mb = memory::stats().free_frames / 256;
+        let capacity: usize = match free_mb {
+            0..=2 => 0,
+            3..=15 => 40 * 1024,
+            _ => 160 * 1024,
+        };
+        let bytes = |count: usize| count.div_ceil(memory::FRAME_SIZE as usize);
+        let cells = || memory::alloc_contiguous(bytes(capacity * core::mem::size_of::<Cell>()));
+        let flags = || memory::alloc_contiguous(bytes(capacity / MIN_COLS));
+        if capacity == 0 {
+            return History::NONE;
+        }
+        let (Some(store), Some(continued), Some(spare), Some(spare_continued)) = (cells(), flags(), cells(), flags()) else {
+            return History::NONE; // what was allocated is not worth tracking down
+        };
+        History {
+            store: store as *mut Cell,
+            continued: continued as *mut bool,
+            spare: spare as *mut Cell,
+            spare_continued: spare_continued as *mut bool,
+            capacity,
+            cols,
+            first: 0,
+            count: 0,
+        }
+    }
+
+    fn rows(&self) -> usize {
+        self.capacity.checked_div(self.cols).unwrap_or(0)
+    }
+
+    fn row(&self, index: usize) -> (&[Cell], bool) {
+        let at = (self.first + index) % self.rows();
+        unsafe {
+            (core::slice::from_raw_parts(self.store.add(at * self.cols), self.cols), self.continued.add(at).read())
+        }
+    }
+
+    /// Add a row at the end; the oldest one makes room if need be.
+    fn push(&mut self, cells: &[Cell], continued: bool) {
+        let rows = self.rows();
+        if rows == 0 {
+            return;
+        }
+        let at = (self.first + self.count) % rows;
+        unsafe {
+            core::ptr::copy_nonoverlapping(cells.as_ptr(), self.store.add(at * self.cols), self.cols.min(cells.len()));
+            self.continued.add(at).write(continued);
+        }
+        if self.count < rows {
+            self.count += 1;
+        } else {
+            self.first = (self.first + 1) % rows;
+        }
+    }
+}
+
+/// Narrowest terminal window, in columns.
+pub const MIN_COLS: usize = 20;
 
 struct Console {
     mode: Mode,
@@ -94,6 +184,11 @@ struct Console {
     bg: u8,
     cursor: bool,
     cells: [Cell; MAX_COLS * MAX_ROWS],
+    /// Per row of the grid: does its line continue on the next one?
+    continued: [bool; MAX_ROWS],
+    history: History,
+    /// Rows the terminal window is scrolled back by.
+    view: usize,
 }
 
 static CON: Racy<Console> = Racy::new(Console {
@@ -116,6 +211,9 @@ static CON: Racy<Console> = Racy::new(Console {
     bg: 0,
     cursor: false,
     cells: [BLANK; MAX_COLS * MAX_ROWS],
+    continued: [false; MAX_ROWS],
+    history: History::NONE,
+    view: 0,
 });
 
 /// How many times to enlarge the picture so that text stays readable on
@@ -268,7 +366,7 @@ impl Console {
                     p.add(1).write_volatile(attr);
                 }
             }
-            Mode::Window => crate::wm::terminal_changed(col, row, 1, 1),
+            Mode::Window => crate::wm::terminal_changed(col, row + self.view, 1, 1),
             Mode::None => {}
         }
     }
@@ -285,6 +383,19 @@ impl Console {
     }
 
     fn scroll(&mut self) {
+        if self.mode == Mode::Window {
+            let before = self.history.count;
+            self.history.push(&self.cells[..self.cols], self.continued[0]);
+            if self.view > 0 {
+                // Whoever is reading further up keeps their place.
+                self.view = (self.view + 1).min(self.history.count);
+            }
+            if self.history.count != before {
+                crate::wm::terminal_changed(0, 0, self.cols + 3, self.rows); // the scroll bar
+            }
+        }
+        self.continued.copy_within(self.top + 1..self.rows, self.top);
+        self.continued[self.rows - 1] = false;
         for row in self.top..self.rows - 1 {
             for col in 0..self.cols {
                 let below = self.cells[(row + 1) * MAX_COLS + col];
@@ -308,6 +419,7 @@ impl Console {
 
     fn put_glyph(&mut self, glyph: u16) {
         if self.cx >= self.cols {
+            self.continued[self.cy] = true;
             self.newline();
         }
         let cell = Cell { glyph, fg: self.fg, bg: self.bg };
@@ -317,7 +429,10 @@ impl Console {
 
     fn put_char(&mut self, c: char) {
         match c {
-            '\n' => self.newline(),
+            '\n' => {
+                self.continued[self.cy] = false;
+                self.newline();
+            }
             '\r' => self.cx = 0,
             '\t' => {
                 let next = (self.cx / 8 + 1) * 8;
@@ -328,6 +443,10 @@ impl Console {
             '\x08' => {
                 if self.cx > 0 {
                     self.cx -= 1;
+                } else if self.cy > self.top && self.continued[self.cy - 1] {
+                    // Back onto the row the line came from.
+                    self.cy -= 1;
+                    self.cx = self.cols - 1;
                 }
             }
             _ => self.put_glyph(font::glyph_for(c)),
@@ -354,7 +473,7 @@ impl Console {
                 }
             }
             Mode::Window if self.cx < self.cols => {
-                crate::wm::terminal_changed(self.cx, self.cy, 1, 1);
+                crate::wm::terminal_changed(self.cx, self.cy + self.view, 1, 1);
             }
             Mode::VgaText => {
                 let pos = (self.cy * 80 + self.cx.min(79)) as u16;
@@ -383,9 +502,90 @@ impl Console {
                 self.set_cell(col, row, blank);
             }
         }
+        self.continued = [false; MAX_ROWS];
         self.cx = 0;
         self.cy = self.top;
         self.show_cursor();
+    }
+
+    /// Give the terminal window another size: every line, the ones scrolled
+    /// off included, is laid out afresh for the new width.
+    fn resize(&mut self, cols: usize, rows: usize) {
+        let old = &self.history;
+        let mut new = History {
+            store: old.spare,
+            continued: old.spare_continued,
+            spare: old.store,
+            spare_continued: old.continued,
+            capacity: old.capacity,
+            cols,
+            first: 0,
+            count: 0,
+        };
+        let blank = Cell { glyph: 0, fg: FG, bg: BG };
+        let mut line = [blank; MAX_COLS];
+        let mut col = 0;
+        // Rows pushed so far, counting those the ring has dropped again.
+        let mut pushed = 0usize;
+        let mut cursor = (0, 0);
+        let total = old.count + self.cy + 1;
+        for index in 0..total {
+            let (source, continued) = if index < old.count {
+                old.row(index)
+            } else {
+                let row = index - old.count;
+                (&self.cells[row * MAX_COLS..row * MAX_COLS + self.cols], self.continued[row])
+            };
+            let on_cursor = index + 1 == total;
+            let mut length = source.len();
+            if !continued || on_cursor {
+                let empty = |cell: &Cell| matches!(cell.glyph, 0 | 0x20) && cell.bg == BG;
+                length = source.iter().rposition(|cell| !empty(cell)).map_or(0, |at| at + 1);
+            }
+            if on_cursor {
+                length = length.max(self.cx.min(source.len()));
+            }
+            for (at, &cell) in source[..length].iter().enumerate() {
+                if on_cursor && at == self.cx {
+                    cursor = (pushed, col);
+                }
+                if col == cols {
+                    new.push(&line[..cols], true);
+                    pushed += 1;
+                    line = [blank; MAX_COLS];
+                    col = 0;
+                }
+                line[col] = cell;
+                col += 1;
+            }
+            if on_cursor && self.cx >= length {
+                cursor = (pushed, col);
+            }
+            if on_cursor || !continued {
+                new.push(&line[..cols], false);
+                pushed += 1;
+                line = [blank; MAX_COLS];
+                col = 0;
+            }
+        }
+        // The last rows go back onto the grid.
+        let shown = rows.min(new.count);
+        let dropped = pushed - new.count;
+        self.cells.fill(blank);
+        self.continued = [false; MAX_ROWS];
+        for row in 0..shown {
+            let (cells, continued) = new.row(new.count - shown + row);
+            self.cells[row * MAX_COLS..row * MAX_COLS + cols].copy_from_slice(cells);
+            self.continued[row] = continued;
+        }
+        new.count -= shown;
+        self.cy = (cursor.0 - dropped.min(cursor.0)).saturating_sub(new.count).min(rows - 1);
+        self.cx = cursor.1;
+        self.history = new;
+        self.cols = cols;
+        self.rows = rows;
+        self.view = 0;
+        crate::wm::terminal_changed(0, 0, cols + 3, rows);
     }
 
     /// Text anywhere on the grid, without moving the cursor.
@@ -413,10 +613,6 @@ pub fn clear() {
 
 pub fn set_fg(color: u8) {
     CON.get().fg = color;
-}
-
-pub fn cols() -> usize {
-    CON.get().cols
 }
 
 pub fn cursor(on: bool) {
@@ -513,6 +709,61 @@ pub fn enter_window(cols: usize, rows: usize) {
         con.top = 0;
         con.cx = 0;
         con.cy = 0;
+        con.continued = [false; MAX_ROWS];
+        con.history = History::allocate(con.cols);
+        con.view = 0;
+        con.fill_screen(BG);
+    });
+}
+
+/// Change the size of the terminal window, in cells. Without memory for a
+/// history the size stays; the result tells.
+pub fn resize_window(cols: usize, rows: usize) -> bool {
+    util::without_interrupts(|| {
+        let con = CON.get();
+        let (cols, rows) = (cols.clamp(MIN_COLS, MAX_COLS), rows.clamp(3, MAX_ROWS));
+        if con.mode != Mode::Window || con.history.capacity == 0 {
+            return false;
+        }
+        if (cols, rows) != (con.cols, con.rows) {
+            con.resize(cols, rows);
+        }
+        true
+    })
+}
+
+/// Scroll state of the terminal: (rows above the grid, rows scrolled back).
+pub fn scroll_state() -> (usize, usize) {
+    let con = CON.get();
+    (con.history.count, con.view)
+}
+
+/// Scroll the terminal back to `view` rows above its end.
+pub fn set_view(view: usize) {
+    util::without_interrupts(|| {
+        let con = CON.get();
+        let view = view.min(con.history.count);
+        if con.mode == Mode::Window && view != con.view {
+            con.view = view;
+            crate::wm::terminal_changed(0, 0, con.cols + 3, con.rows);
+        }
+    });
+}
+
+/// The picture has another size now (`gfx` mode set by `bochs`).
+pub fn change_mode(width: usize, height: usize, pitch: usize) {
+    util::without_interrupts(|| {
+        let con = CON.get();
+        con.scale = scale_for(width, height);
+        con.width = width / con.scale;
+        con.height = height / con.scale;
+        con.pitch = pitch;
+        con.fb_size = (pitch * height) as u32;
+        con.cols = (con.width / GLYPH_W).min(MAX_COLS);
+        con.rows = (con.height / GLYPH_H).min(MAX_ROWS);
+        con.continued = [false; MAX_ROWS];
+        con.cx = 0;
+        con.cy = con.top;
         con.fill_screen(BG);
     });
 }
@@ -526,14 +777,20 @@ pub fn grid() -> (usize, usize) {
 /// One cell for the window manager: (glyph, foreground, background) with
 /// colors as 0xRRGGBB.
 pub fn cell(col: usize, row: usize) -> (u16, u32, u32) {
-    let c = CON.get().cells[row * MAX_COLS + col];
+    let con = CON.get();
+    let c = if row < con.view {
+        con.history.row(con.history.count - con.view + row).0.get(col).copied().unwrap_or(BLANK)
+    } else {
+        con.cells[(row - con.view) * MAX_COLS + col]
+    };
     (c.glyph, PALETTE_RGB[c.fg as usize], PALETTE_RGB[c.bg as usize])
 }
 
 /// Where the text cursor is, if it is showing.
 pub fn cursor_cell() -> Option<(usize, usize)> {
     let con = CON.get();
-    (con.cursor && con.cx < con.cols).then_some((con.cx, con.cy))
+    let row = con.cy + con.view;
+    (con.cursor && con.cx < con.cols && row < con.rows).then_some((con.cx, row))
 }
 
 /// Status bar in the top row of the screen.

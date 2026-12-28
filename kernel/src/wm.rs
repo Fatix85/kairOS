@@ -25,6 +25,11 @@ const BAR_H: i32 = 24;
 const HINT_H: i32 = 22;
 const TITLE_H: i32 = 22;
 const SHADOW: i32 = 6;
+/// Strip at the right edge of the terminal for the scroll bar.
+const SCROLL_W: i32 = 12;
+/// Smallest contents a window can be given with the mouse.
+const MIN_W: i32 = 240;
+const MIN_H: i32 = 120;
 const CELL_W: i32 = GLYPH_W as i32;
 const CELL_H: i32 = GLYPH_H as i32;
 const MENU_W: i32 = 196;
@@ -76,6 +81,10 @@ struct Window {
     y: i32,
     client_w: i32,
     client_h: i32,
+    /// Programs with contents of a fixed size are enlarged as a whole.
+    zoom: i32,
+    /// Place and size to go back to while the window fills the desktop.
+    restore: Option<(i32, i32, i32, i32, i32)>,
 }
 
 impl Window {
@@ -95,6 +104,43 @@ impl Window {
 
     fn close_rect(&self) -> Rect {
         Rect::new(self.x + 1 + self.client_w - TITLE_H - 4, self.y + 1, TITLE_H + 4, TITLE_H)
+    }
+
+    /// The button that makes the window fill the desktop.
+    fn maximize_rect(&self) -> Rect {
+        let close = self.close_rect();
+        let shift = if self.kind.closable() { close.w } else { 0 };
+        Rect::new(close.x - shift, close.y, close.w, close.h)
+    }
+
+    /// Can the window be given another size?
+    fn resizable(&self) -> bool {
+        match self.kind {
+            Kind::Terminal => true,
+            Kind::User(slot) => uwin::info(slot).is_some_and(|info| info.resizable),
+            _ => false,
+        }
+    }
+
+    /// Does the button for filling the desktop make sense?
+    fn can_maximize(&self) -> bool {
+        matches!(self.kind, Kind::Terminal | Kind::User(_))
+    }
+
+    /// The part of the frame outside the window that takes hold of its
+    /// right and lower edges.
+    fn edge_at(&self, x: i32, y: i32) -> Option<(bool, bool)> {
+        let r = self.rect();
+        if self.restore.is_some() || !self.outer().contains(x, y) || r.contains(x, y) || !self.resizable() {
+            return None;
+        }
+        Some((x >= r.right() - 18, y >= r.bottom() - 18))
+    }
+
+    /// Track of the terminal's scroll bar.
+    fn scroll_track(&self) -> Rect {
+        let client = self.client();
+        Rect::new(client.right() - SCROLL_W, client.y, SCROLL_W, client.h)
     }
 
     fn client(&self) -> Rect {
@@ -128,6 +174,7 @@ const MENU: [(&str, Action); 12] = [
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hover {
     Nothing,
+    Maximize(u32),
     Start,
     Task(u32),
     Close(u32),
@@ -209,6 +256,17 @@ pub fn pointer_key(extended: bool, key: u8, released: bool, shift: bool) -> bool
 
 const LOAD_SAMPLES: usize = 64;
 
+/// What the held left button is doing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    /// Moving the window; pointer offset inside it.
+    Move(i32, i32),
+    /// Changing its size: right edge, lower edge.
+    Size(bool, bool),
+    /// Moving the terminal's scroll bar; pointer offset inside its thumb.
+    Scroll(i32),
+}
+
 struct Desktop {
     screen: Rect,
     /// Back to front: the last window is on top and has the focus.
@@ -221,8 +279,9 @@ struct Desktop {
     /// Buttons held, from the mouse and from the keyboard combined.
     buttons: u8,
     mouse_buttons: u8,
-    /// While dragging: pointer offset inside the top window.
-    drag: Option<(i32, i32)>,
+    drag: Option<Drag>,
+    /// Last press of the button on a title bar: (window, clock tick).
+    last_press: (u32, u32),
     /// User window that receives mouse events until all buttons are up.
     capture: Option<u32>,
     hover: Hover,
@@ -261,6 +320,7 @@ impl Desktop {
             buttons: 0,
             mouse_buttons: 0,
             drag: None,
+            last_press: (0, 0),
             capture: None,
             hover: Hover::Nothing,
             menu: None,
@@ -273,7 +333,7 @@ impl Desktop {
             load: Vec::new(),
             prev_busy: (0, 0),
         };
-        let (tw, th) = (cols as i32 * CELL_W, rows as i32 * CELL_H);
+        let (tw, th) = (cols as i32 * CELL_W + SCROLL_W, rows as i32 * CELL_H);
         desktop.open(Kind::Monitor);
         let y = (screen.h - HINT_H - th - TITLE_H - 18).max(BAR_H + 6);
         desktop.add_window(Kind::Terminal, "Terminal", 18, y, tw, th);
@@ -332,6 +392,8 @@ impl Desktop {
             y: y.clamp(BAR_H, max_y.max(BAR_H)),
             client_w,
             client_h,
+            zoom: 1,
+            restore: None,
         };
         self.next_id += 1;
         self.order.push(window.id);
@@ -444,8 +506,9 @@ impl Desktop {
                 }
                 (Some(_), Some(index)) => {
                     if let Some((x, y, w, h)) = uwin::take_dirty(slot) {
-                        let client = self.windows[index].client();
-                        self.invalidate(Rect::new(client.x + x as i32, client.y + y as i32, w as i32, h as i32));
+                        let (client, zoom) = (self.windows[index].client(), self.windows[index].zoom);
+                        let area = Rect::new(client.x + x as i32 * zoom, client.y + y as i32 * zoom, w as i32 * zoom, h as i32 * zoom);
+                        self.invalidate(area.intersect(&client));
                     }
                 }
                 (None, Some(index)) => self.close(index),
@@ -492,10 +555,24 @@ impl Desktop {
 
     /// Mouse packets waiting in the driver.
     fn handle_mouse(&mut self) {
-        while let Some((dx, dy, buttons)) = mouse::take() {
+        while let Some((dx, dy, buttons, wheel)) = mouse::take() {
             self.mouse_buttons = buttons & (LEFT | RIGHT);
             let buttons = self.mouse_buttons | self.key_buttons();
             self.pointer_event(dx, dy, buttons);
+            if wheel != 0 {
+                self.wheel(wheel);
+            }
+        }
+    }
+
+    /// The wheel acts on the window under the pointer.
+    fn wheel(&mut self, clicks: i32) {
+        let (px, py) = self.pointer;
+        let target = self.windows.iter().rev().find(|w| w.rect().contains(px, py));
+        match target.map(|w| w.kind) {
+            Some(Kind::Terminal) => scroll_terminal(-clicks * 3),
+            Some(Kind::User(slot)) => uwin::push_event(slot, Event { kind: uwin::EVENT_WHEEL, a: 0, b: 0, c: clicks as u32 }),
+            _ => {}
         }
     }
 
@@ -564,10 +641,16 @@ impl Desktop {
             self.press();
         }
         if buttons & LEFT == 0 {
+            if let Some(Drag::Size(..)) = self.drag {
+                self.tell_size();
+            }
             self.drag = None;
         }
-        if let Some((ox, oy)) = self.drag {
-            self.drag_to(self.pointer.0 - ox, self.pointer.1 - oy);
+        match self.drag {
+            Some(Drag::Move(ox, oy)) if moved => self.drag_to(self.pointer.0 - ox, self.pointer.1 - oy),
+            Some(Drag::Size(right, lower)) if moved => self.size_to(right, lower),
+            Some(Drag::Scroll(offset)) if moved => self.scroll_to(offset),
+            _ => {}
         }
         self.forward_to_program(pressed, released, moved);
 
@@ -603,7 +686,8 @@ impl Desktop {
         let client = window.client();
         // Coordinates are relative to the window's contents and may lie
         // outside them while a button is held.
-        let (x, y) = ((px - client.x) as u32, (py - client.y) as u32);
+        let zoom = window.zoom;
+        let (x, y) = ((px - client.x).div_euclid(zoom) as u32, (py - client.y).div_euclid(zoom) as u32);
         if pressed != 0 && self.capture.is_some() {
             uwin::push_event(slot, Event { kind: uwin::EVENT_MOUSE_DOWN, a: x, b: y, c: pressed as u32 });
         }
@@ -634,6 +718,7 @@ impl Desktop {
         }
         match self.windows.iter().rev().find(|w| w.rect().contains(px, py)) {
             Some(w) if w.kind.closable() && w.close_rect().contains(px, py) => Hover::Close(w.id),
+            Some(w) if w.can_maximize() && w.maximize_rect().contains(px, py) => Hover::Maximize(w.id),
             _ => Hover::Nothing,
         }
     }
@@ -650,6 +735,11 @@ impl Desktop {
                 Hover::Close(id) => {
                     if let Some(index) = self.index_of(id) {
                         self.invalidate(self.windows[index].close_rect());
+                    }
+                }
+                Hover::Maximize(id) => {
+                    if let Some(index) = self.index_of(id) {
+                        self.invalidate(self.windows[index].maximize_rect());
                     }
                 }
                 Hover::Nothing => {}
@@ -685,7 +775,9 @@ impl Desktop {
             }
             return;
         }
-        let Some(index) = self.windows.iter().rposition(|w| w.rect().contains(px, py)) else {
+        // The nearest window here, or one whose edge is within reach.
+        let hit = |w: &Window| w.rect().contains(px, py) || w.edge_at(px, py).is_some();
+        let Some(index) = self.windows.iter().rposition(hit) else {
             return;
         };
         self.raise(index);
@@ -694,8 +786,27 @@ impl Desktop {
         };
         if top.kind.closable() && top.close_rect().contains(px, py) {
             self.close(self.windows.len() - 1);
+        } else if top.can_maximize() && top.maximize_rect().contains(px, py) {
+            self.toggle_maximized();
         } else if top.title_rect().contains(px, py) {
-            self.drag = Some((px - top.x, py - top.y));
+            let (id, now) = (top.id, timer::ticks());
+            let double = self.last_press.0 == id && now.wrapping_sub(self.last_press.1) < timer::HZ * 2 / 5;
+            self.last_press = if double { (0, 0) } else { (id, now) };
+            if double && top.can_maximize() {
+                self.toggle_maximized();
+            } else if top.restore.is_none() {
+                self.drag = Some(Drag::Move(px - top.x, py - top.y));
+            }
+        } else if let Some((right, lower)) = top.edge_at(px, py) {
+            self.drag = Some(Drag::Size(right, lower));
+        } else if top.kind == Kind::Terminal && top.scroll_track().contains(px, py) {
+            let thumb = scroll_thumb(top.scroll_track());
+            if thumb.contains(px, py) {
+                self.drag = Some(Drag::Scroll(py - thumb.y));
+            } else {
+                let page = console::grid().1 as i32 - 1;
+                scroll_terminal(if py < thumb.y { page } else { -page });
+            }
         }
     }
 
@@ -714,12 +825,102 @@ impl Desktop {
         }
     }
 
+    /// Give the top window contents of another size.
+    fn set_size(&mut self, w: i32, h: i32) {
+        let Some(top) = self.windows.last_mut() else {
+            return;
+        };
+        let before = top.outer();
+        if top.kind == Kind::Terminal && !console::resize_window(((w - SCROLL_W) / CELL_W) as usize, (h / CELL_H) as usize) {
+            return;
+        }
+        (top.client_w, top.client_h) = (w, h);
+        let after = top.outer();
+        self.invalidate(before.union(&after));
+    }
+
+    /// An edge of the top window follows the pointer.
+    fn size_to(&mut self, right: bool, lower: bool) {
+        let (px, py) = self.pointer;
+        let Some(top) = self.windows.last() else {
+            return;
+        };
+        let w = if right { (px - top.x - 2).clamp(MIN_W, (self.screen.w - top.x - 2).max(MIN_W)) } else { top.client_w };
+        let room = (self.screen.h - HINT_H - top.y - TITLE_H - 2).max(MIN_H);
+        let h = if lower { (py - top.y - TITLE_H - 2).clamp(MIN_H, room) } else { top.client_h };
+        if (w, h) != (top.client_w, top.client_h) {
+            self.set_size(w, h);
+        }
+    }
+
+    /// Let the program in the top window know its new size.
+    fn tell_size(&mut self) {
+        if let Some(&Window { kind: Kind::User(slot), client_w, client_h, .. }) = self.windows.last() {
+            uwin::push_event(slot, Event { kind: uwin::EVENT_RESIZE, a: client_w as u32, b: client_h as u32, c: 0 });
+        }
+    }
+
+    /// Make the top window fill the desktop, or give it its old size back.
+    fn toggle_maximized(&mut self) {
+        let desk = Rect::new(0, BAR_H, self.screen.w, self.screen.h - BAR_H - HINT_H);
+        let (full_w, full_h) = (desk.w - 2, desk.h - TITLE_H - 2);
+        let Some(top) = self.windows.last_mut() else {
+            return;
+        };
+        if !top.can_maximize() {
+            return;
+        }
+        let before = top.outer();
+        let resizable = top.resizable();
+        let (w, h);
+        if let Some((x, y, old_w, old_h, zoom)) = top.restore.take() {
+            (top.x, top.y, top.zoom) = (x, y, zoom);
+            (w, h) = (old_w, old_h);
+        } else {
+            let old = (top.x, top.y, top.client_w, top.client_h, top.zoom);
+            if resizable {
+                (w, h) = (full_w, full_h);
+                (top.x, top.y) = (desk.x, desk.y);
+            } else {
+                // Contents of a fixed size: as many times larger as fits.
+                let zoom = (full_w / top.client_w).min(full_h / top.client_h).max(1);
+                (w, h) = (top.client_w * zoom, top.client_h * zoom);
+                top.zoom = zoom;
+                (top.x, top.y) = (desk.x + (full_w - w) / 2, desk.y + (full_h - h) / 2);
+            }
+            top.restore = Some(old);
+        }
+        self.set_size(w, h);
+        self.invalidate(before);
+        if let Some(top) = self.windows.last() {
+            let after = top.outer();
+            self.invalidate(after);
+        }
+        if resizable {
+            self.tell_size();
+        }
+    }
+
+    /// The thumb of the terminal's scroll bar follows the pointer.
+    fn scroll_to(&mut self, offset: i32) {
+        let Some(top) = self.windows.last().filter(|w| w.kind == Kind::Terminal) else {
+            return;
+        };
+        let (track, (above, _)) = (top.scroll_track(), console::scroll_state());
+        let room = track.h - scroll_thumb(track).h;
+        if room > 0 {
+            let at = (self.pointer.1 - offset - track.y).clamp(0, room);
+            console::set_view(above - (at as usize * above + room as usize / 2) / room as usize);
+        }
+    }
+
     // --- keyboard ------------------------------------------------------------
 
     fn handle_keys(&mut self) {
         while let Some(key) = input::try_pop_raw() {
             match key {
                 input::F12 => self.toggle_pointer_keys(),
+                input::F11 if self.menu.is_none() => self.toggle_maximized(),
                 input::F1 | input::SUPER => {
                     let menu = if self.menu.is_some() { None } else { Some(0) };
                     self.set_menu(menu);
@@ -737,7 +938,7 @@ impl Desktop {
                 }
                 k if (input::ALT_UP..input::ALT_UP + 4).contains(&k) => {
                     let (dx, dy) = [(0, -24), (0, 24), (-24, 0), (24, 0)][(k - input::ALT_UP) as usize];
-                    if let Some((x, y)) = self.windows.last().map(|w| (w.x, w.y)) {
+                    if let Some((x, y)) = self.windows.last().filter(|w| w.restore.is_none()).map(|w| (w.x, w.y)) {
                         self.drag_to(x + dx, y + dy);
                     }
                 }
@@ -771,6 +972,13 @@ impl Desktop {
     fn deliver_key(&mut self, key: Key) {
         match self.windows.last().map(|w| w.kind) {
             Some(Kind::Terminal) => {
+                let page = console::grid().1 as i32 - 1;
+                match key {
+                    input::PAGE_UP => return scroll_terminal(page),
+                    input::PAGE_DOWN => return scroll_terminal(-page),
+                    input::HOME => return console::set_view(usize::MAX),
+                    _ => console::set_view(0), // typing shows where the text goes
+                }
                 // The shell understands characters and a few editing keys.
                 if key < 0x11_0000 || matches!(key, input::UP | input::DOWN) {
                     input::push_terminal(key);
@@ -838,7 +1046,7 @@ impl Desktop {
                 client.y + r0 as i32 * CELL_H,
                 (c1 - c0) as i32 * CELL_W,
                 (r1 - r0) as i32 * CELL_H,
-            ));
+            ).intersect(&client));
         }
     }
 
@@ -958,6 +1166,7 @@ impl Desktop {
                 ("F1", "Menu"),
                 ("F2", "Next window"),
                 ("F4", "Close window"),
+                ("F11", "Full size"),
                 ("Alt+Arrows", "Move window"),
                 ("F12", "Keyboard pointer"),
             ]
@@ -1019,6 +1228,23 @@ impl Desktop {
             gfx::text(&clip, close.x + 9, close.y + 3, "x", color);
         }
 
+        if window.can_maximize() {
+            let button = window.maximize_rect();
+            if self.hover == Hover::Maximize(window.id) {
+                gfx::fill(&clip, button, BAR_ACTIVE);
+            }
+            let color = if focused { TEXT } else { DIM };
+            let (x, y) = (button.x + 8, button.y + 6);
+            if window.restore.is_some() {
+                gfx::outline(&clip, Rect::new(x + 3, y - 1, 8, 8), color);
+                gfx::fill(&clip, Rect::new(x, y + 2, 8, 8), if focused { TITLE_ACTIVE } else { TITLE });
+                gfx::outline(&clip, Rect::new(x, y + 2, 8, 8), color);
+            } else {
+                gfx::outline(&clip, Rect::new(x, y, 10, 10), color);
+                gfx::fill(&clip, Rect::new(x, y, 10, 2), color);
+            }
+        }
+
         let client = window.client();
         let clip = clip.intersect(&client);
         if clip.is_empty() {
@@ -1030,15 +1256,53 @@ impl Desktop {
             Kind::Wash => draw_wash(&clip, client, self.spin_phase),
             Kind::About => draw_about(&clip, client),
             Kind::User(slot) => match uwin::info(slot) {
-                Some(info) => gfx::blit(&clip, client, info.surface as *const u32, info.width as usize),
+                Some(info) => {
+                    let (w, h, zoom) = (info.width as i32, info.height as i32, window.zoom);
+                    let picture = Rect::new(client.x, client.y, w * zoom, h * zoom);
+                    // While the size changes, the program is a step behind.
+                    if !picture.covers(&clip) {
+                        gfx::fill(&clip, client, WINDOW);
+                    }
+                    if zoom == 1 {
+                        gfx::blit(&clip, picture, info.surface as *const u32, info.width as usize);
+                    } else {
+                        gfx::blit_zoomed(&clip, picture, info.surface as *const u32, info.width as usize, zoom);
+                    }
+                }
                 None => gfx::fill(&clip, client, WINDOW),
             },
         }
     }
 }
 
+/// Scroll the terminal: positive numbers go back in time.
+fn scroll_terminal(rows: i32) {
+    let (_, view) = console::scroll_state();
+    console::set_view((view as i32 + rows).max(0) as usize);
+}
+
+/// Where the thumb of the terminal's scroll bar is on its track.
+fn scroll_thumb(track: Rect) -> Rect {
+    let (above, view) = console::scroll_state();
+    let rows = console::grid().1;
+    let height = (track.h * rows as i32 / (above + rows) as i32).max(24).min(track.h);
+    let y = if above == 0 { 0 } else { ((track.h - height) as usize * (above - view) / above) as i32 };
+    Rect::new(track.x, track.y + y, track.w, height)
+}
+
 fn draw_terminal(clip: &Rect, client: Rect, focused: bool) {
     let (cols, rows) = console::grid();
+    let text = Rect::new(client.x, client.y, cols as i32 * CELL_W, rows as i32 * CELL_H);
+    let track = Rect::new(client.right() - SCROLL_W, client.y, SCROLL_W, client.h);
+    if !text.covers(clip) {
+        gfx::fill(clip, Rect::new(text.right(), client.y, client.right() - text.right(), client.h), DESK_TOP);
+        gfx::fill(clip, Rect::new(client.x, text.bottom(), client.w, client.bottom() - text.bottom()), DESK_TOP);
+        gfx::fill(clip, track, WINDOW);
+        if console::scroll_state().0 > 0 {
+            let thumb = scroll_thumb(track);
+            gfx::fill(clip, Rect::new(thumb.x + 3, thumb.y + 1, thumb.w - 5, thumb.h - 2), BORDER_ACTIVE);
+        }
+    }
     let first_col = ((clip.x - client.x) / CELL_W).max(0) as usize;
     let first_row = ((clip.y - client.y) / CELL_H).max(0) as usize;
     let end_col = (((clip.right() - client.x) + CELL_W - 1) / CELL_W).min(cols as i32) as usize;

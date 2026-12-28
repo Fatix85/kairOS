@@ -37,6 +37,9 @@ fn prompt() {
     kcolor!(DIM, "> ");
 }
 
+/// Longest command line, in characters.
+const LINE_MAX: usize = 1000;
+
 /// Replace the line being typed (used when browsing history).
 fn replace_line(line: &mut String, new: &str) {
     for _ in 0..line.chars().count() {
@@ -47,10 +50,10 @@ fn replace_line(line: &mut String, new: &str) {
     kprint!("{}", new);
 }
 
+/// Read a line. One longer than the window goes on in the next row.
 fn read_line(history: &[String]) -> String {
     prompt();
     console::cursor(true);
-    let max_len = console::cols().saturating_sub(12).max(20);
     let mut line = String::new();
     let mut position = history.len();
     loop {
@@ -80,8 +83,8 @@ fn read_line(history: &[String]) -> String {
                 }
             }
             key => {
-                if let Some(c) = char::from_u32(key) {
-                    if !c.is_control() && line.chars().count() < max_len {
+                if let Some(c) = char::from_u32(key).filter(|c| !c.is_control()) {
+                    if line.chars().count() < LINE_MAX {
                         line.push(c);
                         kprint!("{}", c);
                     }
@@ -122,6 +125,7 @@ fn execute(line: &str) {
         "post" => netcmd::post(args),
         "trust" => netcmd::trust(),
         "pci" => netcmd::pci_list(),
+        "screen" => screen(args),
         "usb" => netcmd::usb(args),
         "snapshot" => tools::snapshot(args),
         "freeze" => tools::freeze(),
@@ -198,6 +202,7 @@ fn help() {
         ("fetch <url> [file]", "get a document over HTTP or HTTPS; print it or save it"),
         ("trust", "list the certificate authorities trusted for HTTPS"),
         ("post <url> <file>", "send a file over HTTP and print the reply"),
+        ("screen [auto|<width>x<height>]", "size of the picture, where it can be chosen (emulators)"),
         ("pci", "list devices on the PCI bus"),
         ("usb [net auto|ncm|ecm|rndis]", "list USB devices; how to talk to a network adapter"),
         ("sound [nodes]", "sound card and its outputs; the chip's own description"),
@@ -217,7 +222,7 @@ fn help() {
     kprintln!("Commands:");
     for (name, description) in COMMANDS {
         kprint!("  ");
-        kcolor!(AMBER, "{:<26}", name);
+        kcolor!(AMBER, "{:<41}", name);
         kprintln!("{}", description);
     }
     kcolor!(DIM, "Up and down arrows recall earlier commands. A program name alone runs it.\n");
@@ -303,6 +308,37 @@ fn system() {
     label("Uptime");
     let up = timer::uptime_secs();
     kprintln!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60);
+}
+
+/// "screen 1600x900": remembered in /etc/screen, applied at the next start.
+fn screen(args: &str) {
+    use crate::bochs;
+    if args.is_empty() {
+        let mut video = util::FmtBuf::<96>::new();
+        let _ = console::describe(&mut video);
+        kprintln!("{}", video.as_str());
+        if bochs::present() {
+            kprintln!("\"screen <width>x<height>\" chooses another size, \"screen auto\" the usual one.");
+        } else {
+            kprintln!("The size is chosen by the computer's firmware at start-up.");
+        }
+        return;
+    }
+    if !bochs::present() {
+        kprintln!("This display has a fixed size.");
+        return;
+    }
+    if args == "auto" {
+        let _ = fs::remove(bochs::SETTING);
+        kprintln!("The usual size will be used from the next start (\"reboot\").");
+    } else if bochs::parse(args).is_some_and(|(w, h)| bochs::fits(w, h)) {
+        match fs::write(bochs::SETTING, args.as_bytes()) {
+            Ok(()) => kprintln!("{} will be used from the next start (\"reboot\").", args),
+            Err(error) => kprintln!("{}", error.text()),
+        }
+    } else {
+        kprintln!("Not possible. Examples: 1280x800, 1600x900, 1920x1080, 2560x1440.");
+    }
 }
 
 fn memory_report() {

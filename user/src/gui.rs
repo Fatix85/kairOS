@@ -14,6 +14,12 @@ pub const KEY_UP: u32 = 0x11_0001;
 pub const KEY_DOWN: u32 = 0x11_0002;
 pub const KEY_LEFT: u32 = 0x11_0003;
 pub const KEY_RIGHT: u32 = 0x11_0004;
+pub const KEY_PAGE_UP: u32 = 0x11_0005;
+pub const KEY_PAGE_DOWN: u32 = 0x11_0006;
+pub const KEY_HOME: u32 = 0x11_0007;
+pub const KEY_END: u32 = 0x11_0008;
+pub const KEY_DELETE: u32 = 0x11_0009;
+pub const KEY_TAB: u32 = 9;
 
 pub const LEFT_BUTTON: u32 = 1;
 pub const RIGHT_BUTTON: u32 = 2;
@@ -30,8 +36,14 @@ pub enum Event {
     MouseDown { x: i32, y: i32, button: u32 },
     MouseUp { x: i32, y: i32, button: u32 },
     MouseMove { x: i32, y: i32, buttons: u32 },
+    /// The wheel turned; positive numbers mean down.
+    Wheel(i32),
+    /// The window has a new size (after `allow_resize`): call `resize`,
+    /// then draw everything.
+    Resize { width: i32, height: i32 },
 }
 
+pub const KEY_F3: u32 = 0x11_0103;
 pub const KEY_F5: u32 = 0x11_0105;
 
 const FONT_GLYPHS: usize = 320;
@@ -72,6 +84,22 @@ pub struct Window {
     pub height: i32,
 }
 
+pub const SCROLL_W: i32 = 8;
+
+/// Position and height of the thumb on a track `h` pixels high.
+pub fn scroll_thumb(h: i32, total: usize, shown: usize, first: usize) -> (i32, i32) {
+    let height = (h * shown as i32 / total.max(1) as i32).max(20).min(h);
+    let room = total.saturating_sub(shown).max(1);
+    ((h - height) * first.min(room) as i32 / room as i32, height)
+}
+
+/// First row to show when the thumb is dragged to `y` (its top edge).
+pub fn scroll_first(h: i32, total: usize, shown: usize, y: i32) -> usize {
+    let (_, height) = scroll_thumb(h, total, shown, 0);
+    let (range, room) = ((h - height).max(1), total.saturating_sub(shown));
+    (y.clamp(0, range) as usize * room + range as usize / 2) / range as usize
+}
+
 impl Window {
     /// Open the program's window. A program can have one.
     pub fn open(width: i32, height: i32, title: &str) -> Option<Window> {
@@ -82,6 +110,28 @@ impl Window {
         }
         syscall(19, (&raw mut FONT) as u32, FONT_GLYPHS as u32, 0);
         Some(Window { pixels: pixels as *mut u32, width, height })
+    }
+
+    /// Let the user change the window's size; `Event::Resize` then tells.
+    pub fn allow_resize(&self) {
+        syscall(21, 0, 0, 0);
+    }
+
+    /// Get a surface of another size; it starts out black.
+    pub fn resize(&mut self, width: i32, height: i32) -> bool {
+        let done = syscall(22, width as u32 | (height as u32) << 16, 0, 0) == 1;
+        if done {
+            (self.width, self.height) = (width, height);
+        }
+        done
+    }
+
+    /// A vertical scroll bar: `shown` rows of `total`, from `first` on.
+    pub fn scroll_bar(&mut self, x: i32, y: i32, h: i32, total: usize, shown: usize, first: usize, color: u32) {
+        if total > shown {
+            let (top, height) = scroll_thumb(h, total, shown, first);
+            self.fill(x, y + top, SCROLL_W, height, color);
+        }
     }
 
     /// Show everything drawn so far.
@@ -108,6 +158,8 @@ impl Window {
             1 => Event::Key(a),
             2 => Event::MouseDown { x, y, button: c },
             3 => Event::MouseUp { x, y, button: c },
+            5 => Event::Wheel(c as i32),
+            6 => Event::Resize { width: x, height: y },
             4 => Event::MouseMove { x, y, buttons: c },
             _ => Event::None,
         }

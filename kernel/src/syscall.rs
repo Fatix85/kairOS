@@ -21,6 +21,8 @@ pub const SYS_PRESENT: u32 = 17;
 pub const SYS_EVENT: u32 = 18;
 pub const SYS_FONT: u32 = 19;
 pub const SYS_GLYPH: u32 = 20;
+pub const SYS_RESIZABLE: u32 = 21;
+pub const SYS_RESIZE: u32 = 22;
 pub const SYS_FILE_READ: u32 = 32;
 pub const SYS_FILE_WRITE: u32 = 33;
 pub const SYS_DIR_LIST: u32 = 34;
@@ -60,6 +62,11 @@ pub fn dispatch(frame: &mut Frame) {
             h * 3600 + m * 60 + s
         }
         SYS_WINDOW => window(frame.ebx, frame.ecx, frame.edx),
+        SYS_RESIZABLE => uwin::allow_resize(sched::current_id()) as u32,
+        SYS_RESIZE => {
+            let (width, height) = (frame.ebx & 0xFFFF, frame.ebx >> 16);
+            uwin::resize(sched::current_id(), sched::current_dir(), width, height) as u32
+        }
         SYS_PRESENT => {
             let (pos, size) = (frame.ebx, frame.ecx);
             let ok = uwin::present(sched::current_id(), pos & 0xFFFF, pos >> 16, size & 0xFFFF, size >> 16);

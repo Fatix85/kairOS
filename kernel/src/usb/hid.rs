@@ -79,7 +79,9 @@ pub fn on_event(event: &Event) -> bool {
             unit.keys(&report);
         }
     } else if length >= 3 {
-        mouse::on_movement(report[1] as i8 as i32, report[2] as i8 as i32, report[0] & 7);
+        // Many mice add the wheel to the simple format; up counts up.
+        let wheel = if length >= 4 { -(report[3] as i8 as i32).clamp(-8, 8) } else { 0 };
+        mouse::on_movement(report[1] as i8 as i32, report[2] as i8 as i32, report[0] & 7, wheel);
     }
     let size = unit.size();
     unit.pipe.submit(event.buffer, size);

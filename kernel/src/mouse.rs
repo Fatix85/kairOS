@@ -6,22 +6,28 @@ use crate::sched;
 
 struct State {
     present: bool,
-    packet: [u8; 3],
+    /// The fourth byte tells about the wheel, on mice that have one.
+    packet: [u8; 4],
+    length: usize,
     filled: usize,
     // Movement and buttons collected since the last `take`.
     dx: i32,
     dy: i32,
     buttons: u8,
+    /// Wheel clicks, down counts up.
+    wheel: i32,
     pending: bool,
 }
 
 static STATE: Racy<State> = Racy::new(State {
     present: false,
-    packet: [0; 3],
+    packet: [0; 4],
+    length: 3,
     filled: 0,
     dx: 0,
     dy: 0,
     buttons: 0,
+    wheel: 0,
     pending: false,
 });
 
@@ -70,7 +76,17 @@ pub fn init() -> bool {
         wait_write();
         outb(0x60, config);
         // Default settings, then start reporting movement.
-        command(0xF6) && command(0xF4)
+        if !command(0xF6) {
+            return false;
+        }
+        // Three sample rates in a row are the agreed knock on the door: a
+        // mouse with a wheel then says it is of kind 3.
+        let knocked = [200, 100, 80].into_iter().all(|rate| command(0xF3) && command(rate));
+        if knocked && command(0xF2) && read_reply() == Some(3) {
+            STATE.get().length = 4;
+        }
+        let _ = command(0xF3) && command(100);
+        command(0xF4)
     });
     STATE.get().present |= found;
     found
@@ -100,11 +116,14 @@ pub fn on_byte(byte: u8) {
     }
     st.packet[st.filled] = byte;
     st.filled += 1;
-    if st.filled < 3 {
+    if st.filled < st.length {
         return;
     }
     st.filled = 0;
-    let [flags, x, y] = st.packet;
+    let [flags, x, y, z] = st.packet;
+    if st.length == 4 {
+        st.wheel += (((z & 0xF) << 4) as i8 >> 4) as i32;
+    }
     if flags & 0xC0 != 0 {
         return; // overflow: the deltas are meaningless
     }
@@ -119,11 +138,12 @@ pub fn on_byte(byte: u8) {
 
 /// Movement reported by a USB mouse: right and down count up. Interrupts
 /// must be off.
-pub fn on_movement(dx: i32, dy: i32, buttons: u8) {
+pub fn on_movement(dx: i32, dy: i32, buttons: u8, wheel: i32) {
     let st = STATE.get();
     st.dx += dx;
     st.dy += dy;
     st.buttons = buttons;
+    st.wheel += wheel;
     st.pending = true;
     sched::notify_all();
 }
@@ -137,15 +157,16 @@ pub fn pending() -> bool {
     STATE.get().pending
 }
 
-/// Movement since the last call and the current button state.
-pub fn take() -> Option<(i32, i32, u8)> {
+/// Movement since the last call, the current button state, wheel clicks.
+pub fn take() -> Option<(i32, i32, u8, i32)> {
     util::without_interrupts(|| {
         let st = STATE.get();
         if !st.pending {
             return None;
         }
         st.pending = false;
-        let event = (st.dx, st.dy, st.buttons);
+        let event = (st.dx, st.dy, st.buttons, st.wheel);
+        st.wheel = 0;
         st.dx = 0;
         st.dy = 0;
         Some(event)

@@ -634,3 +634,39 @@ przygotować przed pierwszą próbą na laptopie.
   zadziałają. Kółko myszy jest pomijane.
 - Jedna karta sieciowa naraz.
 - Ochrona DMA (VT-d) włączona przez firmware nie jest obsługiwana.
+
+
+## 0.11 — okna, terminal, czat (2026-12-28)
+
+Pierwsza wersja po uwagach z używania systemu, nie z planu.
+
+### Pierwsze spotkania z prawdziwym Internetem
+
+Z emulatora na Windowsie: `https://example.org/` (HTTP 200)
+i `https://api.anthropic.com/` (HTTP 404, czyli szyfrowane połączenie
+działa). Rozmowy z prawdziwym modelem jeszcze nie było.
+
+### Zrobione
+
+- **Terminal:** historia wierszy z suwakiem, kółkiem i Page Up; długi wiersz
+  przechodzi do następnego rzędu, także przy pisaniu; po zmianie szerokości
+  okna wszystko, z historią, układa się od nowa. Wiersz poleceń do 1000
+  znaków (klucz API nie mieścił się w starym limicie).
+- **Okna:** zmiana rozmiaru myszą, F11, przycisk i podwójne kliknięcie na
+  cały pulpit. Programy zgłaszają, że umieją zmienić rozmiar (wywołania 21
+  i 22); pozostałe są powiększane w całości.
+- **Mysz:** kółko (PS/2 i USB).
+- **Czat:** ustawienia w oknie, zapamiętywane; suwak.
+- **Emulator:** obraz 1920×1080 przy co najmniej 120 MB pamięci, polecenie
+  `screen`; własny, trwały dysk użytkownika i aktualizacja systemu w miejscu
+  (kopie programów w `/bin` jądro odświeża samo, gdy zmieni się wersja);
+  `wklej-do-kairosa.bat`.
+
+### Znane ograniczenia
+
+- Wiersze terminala łamią się na znaku, nie na słowie (czat łamie na
+  słowach).
+- Kółko myszy USB zakłada, że czwarty bajt raportu to kółko; prosty protokół
+  tego nie gwarantuje.
+- Bez pamięci na historię (poniżej ok. 3 MB wolnej) terminal ma stały
+  rozmiar.

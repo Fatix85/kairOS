@@ -198,6 +198,21 @@ pub fn blit(clip: &Rect, dst: Rect, src: *const u32, src_width: usize) {
     }
 }
 
+/// Like `blit`, with every pixel of the source shown as a square of `zoom`
+/// pixels.
+pub fn blit_zoomed(clip: &Rect, dst: Rect, src: *const u32, src_width: usize, zoom: i32) {
+    let r = dst.intersect(clip).intersect(&screen());
+    for y in r.y..r.bottom() {
+        unsafe {
+            let from = src.add(((y - dst.y) / zoom) as usize * src_width);
+            let to = row(y);
+            for x in r.x..r.right() {
+                to.add(x as usize).write(rgb(from.add(((x - dst.x) / zoom) as usize).read()));
+            }
+        }
+    }
+}
+
 /// Draw one font glyph. With `bg` the whole cell is painted; without it
 /// only the glyph's own pixels are.
 pub fn glyph(clip: &Rect, x: i32, y: i32, index: u16, fg: u32, bg: Option<u32>) {

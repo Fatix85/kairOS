@@ -12,8 +12,13 @@ const STATUS_H: i32 = 24;
 const HINT_H: i32 = 22;
 const MARGIN: i32 = 8;
 const TEXT_Y: i32 = STATUS_H + 6;
-const COLS: usize = ((W - 2 * MARGIN) / GLYPH_W) as usize;
-const ROWS: usize = ((H - TEXT_Y - HINT_H - 4) / GLYPH_H) as usize;
+
+/// Columns and rows of text that fit a window.
+fn grid(window: &Window) -> (usize, usize) {
+    let cols = (window.width - 2 * MARGIN - SCROLL_W) / GLYPH_W;
+    let rows = (window.height - TEXT_Y - HINT_H - 4) / GLYPH_H;
+    (cols.max(1) as usize, rows.max(1) as usize)
+}
 
 const BG: u32 = 0x0E1428;
 const BAR: u32 = 0x1B2540;
@@ -46,6 +51,11 @@ struct Editor {
     cursor: usize,
     /// First row shown.
     top: usize,
+    /// Columns and rows of the window.
+    cols: usize,
+    lines: usize,
+    /// Scrolled by hand: leave the cursor out of view until a key is pressed.
+    loose: bool,
     path: Text<96>,
     state: &'static str,
     state_color: u32,
@@ -75,7 +85,7 @@ impl Editor {
                 col = 0;
                 continue;
             }
-            if col == COLS {
+            if col == self.cols {
                 self.rows[count] = Row { start, end: i, hard: false };
                 count += 1;
                 start = i;
@@ -153,6 +163,7 @@ impl Editor {
     }
 
     fn key(&mut self, key: u32) {
+        self.loose = false;
         match key {
             KEY_F5 => self.save(),
             KEY_ENTER => self.insert(b"\n"),
@@ -166,6 +177,18 @@ impl Editor {
                 if let Some(target) = target.filter(|&t| t < self.row_count) {
                     self.cursor = self.locate(target, col);
                 }
+            }
+            KEY_PAGE_UP | KEY_PAGE_DOWN => {
+                let (row, col) = self.position();
+                let step = self.lines.saturating_sub(1).max(1);
+                let target = if key == KEY_PAGE_UP { row.saturating_sub(step) } else { (row + step).min(self.row_count - 1) };
+                self.cursor = self.locate(target, col);
+            }
+            KEY_HOME => self.cursor = self.rows[self.position().0].start,
+            KEY_END => self.cursor = self.locate(self.position().0, usize::MAX),
+            KEY_DELETE if self.cursor < self.len => {
+                self.cursor += char_len(self.text[self.cursor]);
+                self.backspace();
             }
             _ => {
                 if let Some(c) = char::from_u32(key).filter(|c| !c.is_control()) {
@@ -187,36 +210,44 @@ impl Editor {
     }
 
     fn draw(&mut self, window: &mut Window) {
+        (self.cols, self.lines) = grid(window);
         self.layout();
         let (row, col) = self.position();
+        let (width, height) = (window.width, window.height);
         // Scroll just enough to keep the cursor in view.
-        if row < self.top {
+        if self.loose {
+            self.top = self.top.min(self.row_count.saturating_sub(self.lines));
+        } else if row < self.top {
             self.top = row;
-        } else if row >= self.top + ROWS {
-            self.top = row + 1 - ROWS;
+        } else if row >= self.top + self.lines {
+            self.top = row + 1 - self.lines;
         }
 
-        window.fill(0, 0, W, H, BG);
-        window.fill(0, 0, W, STATUS_H, BAR);
+        window.fill(0, 0, width, height, BG);
+        window.fill(0, 0, width, STATUS_H, BAR);
         window.text(MARGIN, 4, self.path.as_str(), TEXT);
-        let state_x = W - MARGIN - self.state.len() as i32 * GLYPH_W;
+        let state_x = width - MARGIN - self.state.len() as i32 * GLYPH_W;
         window.text(state_x, 4, self.state, self.state_color);
 
-        for line in 0..ROWS.min(self.row_count - self.top) {
+        for line in 0..self.lines.min(self.row_count - self.top) {
             let Row { start, end, .. } = self.rows[self.top + line];
             let y = TEXT_Y + line as i32 * GLYPH_H;
             window.text(MARGIN, y, core::str::from_utf8(&self.text[start..end]).unwrap_or("?"), TEXT);
         }
-        let cursor_y = TEXT_Y + (row - self.top) as i32 * GLYPH_H;
-        window.fill(MARGIN + col as i32 * GLYPH_W, cursor_y, 2, GLYPH_H, AMBER);
+        if (self.top..self.top + self.lines).contains(&row) {
+            let cursor_y = TEXT_Y + (row - self.top) as i32 * GLYPH_H;
+            window.fill(MARGIN + col as i32 * GLYPH_W, cursor_y, 2, GLYPH_H, AMBER);
+        }
+        let track = height - HINT_H - STATUS_H - 4;
+        window.scroll_bar(width - SCROLL_W - 2, STATUS_H + 2, track, self.row_count, self.lines, self.top, DIM);
 
-        window.fill(0, H - HINT_H, W, HINT_H, BAR);
-        let x = window.text(MARGIN, H - HINT_H + 3, "F5", AMBER);
-        window.text(x + GLYPH_W, H - HINT_H + 3, "Save", DIM);
+        window.fill(0, height - HINT_H, width, HINT_H, BAR);
+        let x = window.text(MARGIN, height - HINT_H + 3, "F5", AMBER);
+        window.text(x + GLYPH_W, height - HINT_H + 3, "Save", DIM);
         let mut info = Text::<48>::new();
         info.push_str("line ").push_num(row as u64 + 1, 1).push_str(", column ").push_num(col as u64 + 1, 1);
         info.push_str("   ").push_num(self.len as u64, 1).push_str(" bytes");
-        window.text(W - MARGIN - info.len() as i32 * GLYPH_W, H - HINT_H + 3, info.as_str(), DIM);
+        window.text(width - MARGIN - info.len() as i32 * GLYPH_W, height - HINT_H + 3, info.as_str(), DIM);
         window.present();
     }
 }
@@ -234,6 +265,9 @@ fn main() {
         len: 0,
         cursor: 0,
         top: 0,
+        cols: 1,
+        lines: 1,
+        loose: false,
         path: Text::new(),
         state: "new file",
         state_color: DIM,
@@ -255,14 +289,39 @@ fn main() {
         None => {}
     }
 
+    window.allow_resize();
     editor.draw(&mut window);
+    // While the scroll bar is held: pointer offset inside its thumb.
+    let mut held = None;
     loop {
+        let (track, bar_x) = (window.height - HINT_H - STATUS_H - 4, window.width - SCROLL_W - 4);
         match window.wait_event(60_000) {
             Event::Key(key) => editor.key(key),
-            Event::MouseDown { x, y, button: LEFT_BUTTON } if y >= TEXT_Y && y < H - HINT_H => {
+            Event::MouseDown { x, y, button: LEFT_BUTTON } if x >= bar_x && editor.row_count > editor.lines => {
+                let (top, height) = scroll_thumb(track, editor.row_count, editor.lines, editor.top);
+                let inside = y - STATUS_H - 2 - top;
+                held = Some(if (0..height).contains(&inside) { inside } else { height / 2 });
+                editor.loose = true;
+                editor.top = scroll_first(track, editor.row_count, editor.lines, y - STATUS_H - 2 - held.unwrap_or(0));
+            }
+            Event::MouseMove { y, buttons, .. } if held.is_some() && buttons & LEFT_BUTTON != 0 => {
+                editor.top = scroll_first(track, editor.row_count, editor.lines, y - STATUS_H - 2 - held.unwrap_or(0));
+            }
+            Event::MouseUp { .. } => {
+                held = None;
+                continue;
+            }
+            Event::MouseDown { x, y, button: LEFT_BUTTON } if y >= TEXT_Y && y < window.height - HINT_H => {
                 let row = (editor.top + ((y - TEXT_Y) / GLYPH_H) as usize).min(editor.row_count - 1);
                 let col = ((x - MARGIN + GLYPH_W / 2) / GLYPH_W).max(0) as usize;
                 editor.cursor = editor.locate(row, col);
+            }
+            Event::Wheel(clicks) => {
+                editor.loose = true;
+                editor.top = (editor.top as i32 + clicks * 3).max(0) as usize;
+            }
+            Event::Resize { width, height } => {
+                window.resize(width, height);
             }
             _ => continue,
         }

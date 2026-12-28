@@ -42,6 +42,8 @@ expect() {
 }
 expect "disk: files and directories"     "second file" "mkdir /home/docs" "write /home/docs/b.txt second file" "cat /home/docs/b.txt"
 expect "disk: a file survives a reboot"  "still here"  "write /home/keep.txt still here" reboot "cat /home/keep.txt"
+long=$(printf 'x%.0s' $(seq 1 300))
+expect "terminal: a line of 300 characters"    "(301 bytes" "write /home/l.txt $long" "hash /home/l.txt"
 expect "disk: settings survive a reboot" "layer: de"   "keys de" reboot keys
 expect "disk: edit and save in Notes"    "abc"         "!f1 down down ret" "~1.5" "!a b c ret" "!f5" "~0.8" "cat /home/notes.txt"
 expect "no disk (USB boot): still works" "Hello from ring 3" --usb --timeout 40 hello
@@ -119,6 +121,9 @@ if python3 tools/test.py --uefi --image build/kairos-uefi.img --mem 512 --timeou
     "~5" "net dns 10.0.2.2" "$trust" "write /etc/chat.conf url=https://kairos.test:8443/v1/messages" "append /etc/chat.conf model=test" "append /etc/chat.conf key=test-key" \
     reboot "~5" "net dns 10.0.2.2" "$chat" "~1.5" "!f i r s t ret" "~2" "!s e c o n d ret" "~2" "fetch http://10.0.2.2:8099/last.txt" | tail -4 | grep -qF "turns=3 last=second"
 then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
+
+secure "chat: set up in its window"            "turns=1 last=hi" "$trust" "$chat" "~1.5" "!t e s t minus k e y" "!tab delete" "!h t t p s shift+semicolon slash slash k a i r o s dot t e s t shift+semicolon 8 4 4 3 slash v 1 slash m e s s a g e s ret" "~1" "!h i ret" "~2" "fetch http://10.0.2.2:8099/last.txt"
+secure "chat: settings remembered"             "key=test" "$chat" "~1.5" "!t e s t ret" "~1" reboot "cat /etc/chat.conf"
 
 # Sound: the emulator records what the sound card plays; the recording
 # is then measured.
@@ -215,3 +220,13 @@ head -c 20000000 /dev/urandom > build/foreign.img; before=$(sha256sum build/fore
 uefi "stick: someone else's next to it"         "Result: 27/27" --extra "-device qemu-xhci,id=x -drive if=none,id=f,format=raw,file=build/foreign.img -device usb-storage,drive=f,bus=x.0" test
 printf '%-44s' "stick: someone else's left untouched"
 if [ "$before" = "$(sha256sum build/foreign.img)" ]; then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
+
+# Windows and the terminal.
+expect "terminal: narrow, wide, narrow again"   "Result: 27/27" "help" "!f11" "~0.3" "!f11" "~0.3" "!pgup pgup f11" "~0.3" test
+expect "terminal: 3000 lines scroll by"         "Result: 27/27" --timeout 60 help help help help help help help help help help help help "!f11 pgup" "~0.3" "!f11" test
+expect "windows: programs at full size and back" "Result: 27/27" --mem 256 "bg notes" "~1" "!a b c f11" "~0.5" "!d ret f11" "~0.5" "!f11 f4" "~0.5" "bg calc" "~1" "!f11" "~0.5" "!f11 f4" "~0.5" test
+expect "screen: another size"                   "1280x800, 32 bits" --mem 256 "screen 1280x800" reboot screen
+# A disk of an older version, with only the system on it replaced.
+cp build/kairos.img build/old.img; printf '\377' | dd of=build/old.img bs=1 seek=1000000 conv=notrunc 2>/dev/null
+dd if=build/kairos.img of=build/old.img bs=1M count=2 conv=notrunc 2>/dev/null
+expect "update: the user's disk goes on"        "0.11" --image build/old.img "write /etc/version 0.1" reboot "cat /etc/version"

@@ -17,6 +17,7 @@ Usage:  tools/build.py [--text] [--debug] [--size MB] [--out FILE]
 
 import argparse
 import os
+import re
 import struct
 import shutil
 import subprocess
@@ -227,6 +228,8 @@ def main():
         fs.add(f"/bin/{name}.kxp", (user_out / f"{name}.kxp").read_bytes())
     fs.add("/home/welcome.txt", WELCOME.encode())
     fs.add("/etc/keys", b"us\n")
+    version = re.search(r'VERSION: &str = "([^"]+)"', (ROOT / "kernel" / "src" / "main.rs").read_text())[1]
+    fs.add("/etc/version", version.encode())
     # Certificate authorities trusted for encrypted connections.
     roots = sorted((ROOT / "trust").glob("*.der"))
     fs.add("/etc/trust/roots.bundle", b"".join(root.read_bytes() for root in roots))

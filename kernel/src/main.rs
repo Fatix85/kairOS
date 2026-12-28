@@ -11,6 +11,7 @@ extern crate alloc;
 mod apic;
 mod ata;
 mod audio;
+mod bochs;
 mod boot;
 mod console;
 mod cpu;
@@ -50,7 +51,7 @@ use boot::BootInfo;
 use console::{AMBER, DIM, GREEN, RED};
 use core::panic::PanicInfo;
 
-pub const VERSION: &str = "0.10";
+pub const VERSION: &str = "0.11";
 pub const CODENAME: &str = "Frania";
 
 /// Boot log line: "[ ok ] description".
@@ -229,6 +230,8 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
 
     // With a graphics mode and enough memory, move on to the desktop; the
     // console continues inside its terminal window.
+    bochs::choose_size();
+    programs::refresh();
     if wm::start() {
         banner();
         if !mouse::present() {

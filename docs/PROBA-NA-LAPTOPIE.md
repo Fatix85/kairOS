@@ -20,7 +20,7 @@ i dysków USB nie zmienia (sprawdzane w `tools/check.sh`).
 
 ## Przygotowanie
 
-1. Wgraj `obrazy/kairos-0.10-frania-uefi.img` na pendrive programem
+1. Wgraj `obrazy/kairos-0.11-frania-uefi.img` na pendrive programem
    balenaEtcher albo Rufus (tryb „obraz DD”).
 2. W ustawieniach UEFI laptopa (F2 przy starcie) wyłącz **Secure Boot**.
    Jeśli dysk Windowsa jest szyfrowany BitLockerem, najpierw zapisz jego

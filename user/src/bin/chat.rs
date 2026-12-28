@@ -1,6 +1,7 @@
 //! Chat with a language model over its web API.
 //!
-//! Settings come from /etc/chat.conf, lines of the form name=value:
+//! Settings are made in the window (F3) and kept in /etc/chat.conf, lines
+//! of the form name=value:
 //!
 //!   url=https://api.anthropic.com/v1/messages
 //!   format=anthropic          (or "openai" for chat-completions servers)
@@ -21,8 +22,13 @@ const STATUS_H: i32 = 24;
 const INPUT_H: i32 = 30;
 const MARGIN: i32 = 10;
 const TEXT_Y: i32 = STATUS_H + 6;
-const COLS: usize = ((W - 2 * MARGIN) / GLYPH_W) as usize;
-const ROWS: usize = ((H - TEXT_Y - INPUT_H - 6) / GLYPH_H) as usize;
+
+/// Columns and rows of the conversation that fit a window.
+fn grid(window: &Window) -> (usize, usize) {
+    let cols = (window.width - 2 * MARGIN - SCROLL_W) / GLYPH_W;
+    let rows = (window.height - TEXT_Y - INPUT_H - 6) / GLYPH_H;
+    (cols.max(8) as usize, rows.max(1) as usize)
+}
 
 const BG: u32 = 0x0E1428;
 const BAR: u32 = 0x1B2540;
@@ -72,17 +78,29 @@ static mut REPLY_BYTES: [u8; REPLY] = [0; REPLY];
 static mut CONFIG_BYTES: [u8; 4096] = [0; 4096];
 static mut ANSWER_BYTES: [u8; 16 * 1024] = [0; 16 * 1024];
 
+/// Room for "F3 Settings" in the top bar.
+const SETTINGS_W: i32 = 11 * GLYPH_W;
+/// Longest name of a model shown over its answers.
+const LABEL_ROOM: usize = 60;
+
+/// Height of the scroll bar's track.
+fn track(window: &Window) -> i32 {
+    window.height - STATUS_H - INPUT_H - 4
+}
+
 /// Fixed labels live at the start of the history so rows can point at them.
 const LABEL_YOU: &str = "You";
 const LABEL_NOTE: &str = "KairOS";
 
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+
 struct Settings {
-    url: &'static str,
+    url: Text<256>,
     openai: bool,
-    model: &'static str,
-    key: &'static str,
-    system: &'static str,
-    max_tokens: &'static str,
+    model: Text<96>,
+    key: Text<300>,
+    system: Text<1024>,
+    max_tokens: Text<8>,
 }
 
 struct Chat {
@@ -100,6 +118,11 @@ struct Chat {
     settings: Settings,
     /// Where the fixed labels were stored in the history.
     labels: [(usize, usize); 3],
+    /// Columns and rows of the conversation.
+    cols: usize,
+    lines: usize,
+    /// The settings page, while it is open.
+    form: Option<Form>,
 }
 
 fn char_len(lead: u8) -> usize {
@@ -114,15 +137,17 @@ fn char_len(lead: u8) -> usize {
 fn load_settings() -> Settings {
     let buffer = unsafe { &mut *(&raw mut CONFIG_BYTES) };
     let size = fs::read(CONFIG, &mut buffer[..]).unwrap_or(0).min(buffer.len());
-    let text: &'static str = core::str::from_utf8(&buffer[..size]).unwrap_or("");
+    let text = core::str::from_utf8(&buffer[..size]).unwrap_or("");
     let mut settings = Settings {
-        url: "https://api.anthropic.com/v1/messages",
+        url: Text::new(),
         openai: false,
-        model: "",
-        key: "",
-        system: "",
-        max_tokens: "1024",
+        model: Text::new(),
+        key: Text::new(),
+        system: Text::new(),
+        max_tokens: Text::new(),
     };
+    settings.url.push_str(ANTHROPIC_URL);
+    settings.max_tokens.push_str("1024");
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('#') {
@@ -131,13 +156,13 @@ fn load_settings() -> Settings {
         let Some((name, value)) = line.split_once('=') else { continue };
         let value = value.trim();
         match name.trim() {
-            "url" => settings.url = value,
+            "url" => replace(&mut settings.url, value),
             "format" => settings.openai = value == "openai",
-            "model" => settings.model = value,
-            "key" => settings.key = value,
-            "system" => settings.system = value,
+            "model" => replace(&mut settings.model, value),
+            "key" => replace(&mut settings.key, value),
+            "system" => replace(&mut settings.system, value),
             "max_tokens" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
-                settings.max_tokens = value
+                replace(&mut settings.max_tokens, value)
             }
             _ => {}
         }
@@ -145,7 +170,261 @@ fn load_settings() -> Settings {
     settings
 }
 
+fn replace<const N: usize>(text: &mut Text<N>, value: &str) {
+    text.clear();
+    text.push_str(value);
+}
+
+fn save_settings(settings: &Settings) -> bool {
+    let mut out = Text::<2048>::new();
+    out.push_str("format=").push_str(if settings.openai { "openai" } else { "anthropic" });
+    out.push_str("\nurl=").push_str(settings.url.as_str());
+    out.push_str("\nmodel=").push_str(settings.model.as_str());
+    out.push_str("\nkey=").push_str(settings.key.as_str());
+    out.push_str("\nmax_tokens=").push_str(settings.max_tokens.as_str());
+    if settings.system.len() > 0 {
+        out.push_str("\nsystem=").push_str(settings.system.as_str());
+    }
+    out.push_str("\n");
+    fs::write(CONFIG, out.as_str().as_bytes())
+}
+
+// --- the settings page ---------------------------------------------------------
+
+/// Models to step through with the arrow keys; any other can be typed.
+const MODELS: [&str; 4] = ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"];
+
+const FIELDS: [&str; 4] = ["Service", "Model", "API key", "Address"];
+const FIELD_Y: i32 = 84;
+const FIELD_STEP: i32 = 62;
+const FIELD_H: i32 = 26;
+const BUTTON_W: i32 = 96;
+
+/// The settings while they are being edited.
+struct Form {
+    selected: usize,
+    draft: Settings,
+    message: &'static str,
+}
+
+enum Outcome {
+    Editing,
+    Save,
+    Cancel,
+}
+
+impl Form {
+    fn new() -> Form {
+        let mut draft = load_settings();
+        if draft.model.len() == 0 && !draft.openai {
+            draft.model.push_str(MODELS[0]);
+        }
+        let selected = if draft.key.len() == 0 { 2 } else { 1 };
+        Form { selected, draft, message: "" }
+    }
+
+    fn edit(&mut self, change: impl Fn(&mut dyn Edit)) {
+        match self.selected {
+            1 => change(&mut self.draft.model),
+            2 => change(&mut self.draft.key),
+            3 => change(&mut self.draft.url),
+            _ => {}
+        }
+    }
+
+    fn switch_service(&mut self) {
+        self.draft.openai = !self.draft.openai;
+        // An address that belongs to the other service is of no use.
+        if self.draft.openai && self.draft.url.as_str() == ANTHROPIC_URL {
+            replace(&mut self.draft.url, "https://");
+        } else if !self.draft.openai {
+            replace(&mut self.draft.url, ANTHROPIC_URL);
+        }
+    }
+
+    fn key(&mut self, key: u32) -> Outcome {
+        self.message = "";
+        match key {
+            KEY_TAB | KEY_DOWN => self.selected = (self.selected + 1) % FIELDS.len(),
+            KEY_UP => self.selected = (self.selected + FIELDS.len() - 1) % FIELDS.len(),
+            KEY_ESC | KEY_F3 => return Outcome::Cancel,
+            KEY_ENTER => return self.finish(),
+            KEY_LEFT | KEY_RIGHT if self.selected == 0 => self.switch_service(),
+            KEY_LEFT | KEY_RIGHT if self.selected == 1 && !self.draft.openai => {
+                let step = if key == KEY_RIGHT { 1 } else { MODELS.len() - 1 };
+                let now = MODELS.iter().position(|m| *m == self.draft.model.as_str());
+                let next = now.map_or(0, |at| (at + step) % MODELS.len());
+                replace(&mut self.draft.model, MODELS[next]);
+            }
+            KEY_BACKSPACE => self.edit(|text| text.erase()),
+            KEY_DELETE => self.edit(|text| text.wipe()),
+            32 if self.selected == 0 => self.switch_service(),
+            _ => {
+                // None of these fields has spaces in it; one that slips in
+                // while pasting would only do harm.
+                if let Some(c) = char::from_u32(key).filter(|c| c.is_ascii_graphic()) {
+                    self.edit(|text| text.add(c));
+                }
+            }
+        }
+        Outcome::Editing
+    }
+
+    fn finish(&mut self) -> Outcome {
+        self.message = if self.draft.model.len() == 0 {
+            self.selected = 1;
+            "The model is missing."
+        } else if self.draft.key.len() == 0 {
+            self.selected = 2;
+            "The key is missing."
+        } else if !self.draft.url.as_str().starts_with("http") {
+            self.selected = 3;
+            "The address must start with https:// or http://."
+        } else {
+            return Outcome::Save;
+        };
+        Outcome::Editing
+    }
+
+    fn click(&mut self, x: i32, y: i32, width: i32) -> Outcome {
+        for field in 0..FIELDS.len() {
+            let top = FIELD_Y + field as i32 * FIELD_STEP;
+            if (top..top + FIELD_H).contains(&y) && (MARGIN..width - MARGIN).contains(&x) {
+                if field == 0 && self.selected == 0 {
+                    self.switch_service();
+                }
+                self.selected = field;
+            }
+        }
+        let buttons = FIELD_Y + FIELDS.len() as i32 * FIELD_STEP;
+        if (buttons..buttons + FIELD_H).contains(&y) {
+            if (MARGIN..MARGIN + BUTTON_W).contains(&x) {
+                return self.finish();
+            }
+            if (MARGIN + BUTTON_W + 12..MARGIN + 2 * BUTTON_W + 12).contains(&x) {
+                return Outcome::Cancel;
+            }
+        }
+        Outcome::Editing
+    }
+
+    fn draw(&self, window: &mut Window) {
+        let (width, height) = (window.width, window.height);
+        window.fill(0, 0, width, height, BG);
+        window.fill(0, 0, width, STATUS_H, BAR);
+        window.text(MARGIN, 4, "Settings", TEXT);
+        window.text(MARGIN, STATUS_H + 12, "These are remembered: they have to be entered only once.", DIM);
+        for (field, label) in FIELDS.iter().enumerate() {
+            let y = FIELD_Y + field as i32 * FIELD_STEP;
+            let selected = field == self.selected;
+            let x = window.text(MARGIN, y - 18, label, if selected { AMBER } else { TEXT });
+            let hint = match field {
+                0 => "Left/Right changes it",
+                1 if self.draft.openai => "as the server calls it",
+                1 => "Left/Right steps through the usual ones, or type another",
+                2 => "type it or paste it; Delete clears the field",
+                _ if self.draft.openai => "of the server, up to .../v1/chat/completions",
+                _ => "usually stays as it is",
+            };
+            window.text(x + 2 * GLYPH_W, y - 18, hint, DIM);
+            if selected {
+                window.fill(MARGIN - 2, y - 2, width - 2 * MARGIN + 4, FIELD_H + 4, AMBER);
+            }
+            window.fill(MARGIN, y, width - 2 * MARGIN, FIELD_H, FIELD);
+            let mut masked = Text::<64>::new();
+            let shown = match field {
+                0 if self.draft.openai => "Another server (OpenAI format)",
+                0 => "Anthropic (Claude)",
+                1 => self.draft.model.as_str(),
+                2 => {
+                    mask(self.draft.key.as_str(), &mut masked);
+                    masked.as_str()
+                }
+                _ => self.draft.url.as_str(),
+            };
+            let room = ((width - 2 * MARGIN - 20) / GLYPH_W).max(1) as usize;
+            let x = window.text(MARGIN + 8, y + 5, tail(shown, room), TEXT);
+            if selected && field != 0 {
+                window.fill(x + 1, y + 4, 2, GLYPH_H + 2, AMBER);
+            }
+        }
+        let y = FIELD_Y + FIELDS.len() as i32 * FIELD_STEP;
+        window.fill(MARGIN, y, BUTTON_W, FIELD_H, 0x2E3E6E);
+        window.text_centered(MARGIN, y, BUTTON_W, FIELD_H, "Save", TEXT);
+        window.fill(MARGIN + BUTTON_W + 12, y, BUTTON_W, FIELD_H, BAR);
+        window.text_centered(MARGIN + BUTTON_W + 12, y, BUTTON_W, FIELD_H, "Cancel", TEXT);
+        window.text(MARGIN + 2 * BUTTON_W + 30, y + 5, self.message, RED);
+        let x = window.text(MARGIN, height - 22, "Enter", AMBER);
+        let x = window.text(x + GLYPH_W, height - 22, "Save", DIM);
+        let x = window.text(x + 3 * GLYPH_W, height - 22, "Tab", AMBER);
+        let x = window.text(x + GLYPH_W, height - 22, "Next field", DIM);
+        let x = window.text(x + 3 * GLYPH_W, height - 22, "Esc", AMBER);
+        window.text(x + GLYPH_W, height - 22, "Cancel", DIM);
+        window.present();
+    }
+}
+
+/// A key as shown on the screen: enough to recognize it, not to use it.
+fn mask(key: &str, out: &mut Text<64>) {
+    if key.is_empty() {
+        return;
+    }
+    if key.len() > 24 && key.is_ascii() {
+        out.push_str(&key[..10]).push_str("......").push_str(&key[key.len() - 4..]);
+    } else {
+        out.push_str("......");
+    }
+    out.push_str("  (").push_num(key.len() as u64, 1).push_str(" characters)");
+}
+
+/// The end of a text, at most `room` characters.
+fn tail(text: &str, room: usize) -> &str {
+    let skip = text.chars().count().saturating_sub(room);
+    text.char_indices().nth(skip).map_or("", |(at, _)| &text[at..])
+}
+
+/// What the form does to a field, whatever its length.
+trait Edit {
+    fn add(&mut self, c: char);
+    fn erase(&mut self);
+    fn wipe(&mut self);
+}
+
+impl<const N: usize> Edit for Text<N> {
+    fn add(&mut self, c: char) {
+        self.push(c as u8);
+    }
+
+    fn erase(&mut self) {
+        self.pop();
+    }
+
+    fn wipe(&mut self) {
+        self.clear();
+    }
+}
+
 impl Chat {
+    /// Act on what happened on the settings page.
+    fn settle(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Editing => {}
+            Outcome::Cancel => self.form = None,
+            Outcome::Save => {
+                let Some(form) = self.form.as_mut() else { return };
+                if !save_settings(&form.draft) {
+                    form.message = "Could not be saved.";
+                    return;
+                }
+                self.form = None;
+                self.settings = load_settings();
+                self.label_model();
+                (self.status, self.status_color) = ("ready", GREEN);
+                self.note("Settings saved. Type a message and press Enter.");
+            }
+        }
+    }
+
     fn text(&self, start: usize, end: usize) -> &str {
         core::str::from_utf8(&self.history[start..end]).unwrap_or("?")
     }
@@ -216,7 +495,7 @@ impl Chat {
                     (start, col, last_space) = (i, 0, None);
                     continue;
                 }
-                if col == COLS {
+                if col == self.cols {
                     // Break at the last space on the row, if there was one.
                     let end = last_space.unwrap_or(i);
                     push(self.rows, Row { start, end, color });
@@ -237,19 +516,41 @@ impl Chat {
         self.row_count = count;
     }
 
+    fn ready(&self) -> bool {
+        self.settings.key.len() > 0 && self.settings.model.len() > 0
+    }
+
+    /// Put the model's name over its answers. The label has a place of its
+    /// own in front of the conversation, so it can change at any time.
+    fn label_model(&mut self) {
+        let name = if self.settings.model.len() == 0 { "Model" } else { self.settings.model.as_str() };
+        let start = self.labels[1].0;
+        let length = name.len().min(LABEL_ROOM);
+        self.history[start..start + length].copy_from_slice(&name.as_bytes()[..length]);
+        self.labels[1].1 = start + length;
+    }
+
     fn draw(&mut self, window: &mut Window) {
+        if let Some(form) = &self.form {
+            form.draw(window);
+            return;
+        }
+        (self.cols, self.lines) = grid(window);
         self.layout();
-        window.fill(0, 0, W, H, BG);
-        window.fill(0, 0, W, STATUS_H, BAR);
-        let model = if self.settings.model.is_empty() { "no model set" } else { self.settings.model };
+        let (width, height) = (window.width, window.height);
+        window.fill(0, 0, width, height, BG);
+        window.fill(0, 0, width, STATUS_H, BAR);
+        let model = if self.settings.model.len() == 0 { "no model set" } else { self.settings.model.as_str() };
         window.text(MARGIN, 4, model, TEXT);
-        let status_x = W - MARGIN - self.status.len() as i32 * GLYPH_W;
+        let x = window.text(width - MARGIN - SETTINGS_W, 4, "F3", AMBER);
+        window.text(x + GLYPH_W, 4, "Settings", DIM);
+        let status_x = width - MARGIN - SETTINGS_W - (self.status.len() as i32 + 3) * GLYPH_W;
         window.text(status_x, 4, self.status, self.status_color);
 
-        let max_scroll = self.row_count.saturating_sub(ROWS);
+        let max_scroll = self.row_count.saturating_sub(self.lines);
         self.scroll = self.scroll.min(max_scroll);
         let first = max_scroll - self.scroll;
-        for line in 0..ROWS.min(self.row_count - first) {
+        for line in 0..self.lines.min(self.row_count - first) {
             let Row { start, end, color } = self.rows[first + line];
             if end > start {
                 let y = TEXT_Y + line as i32 * GLYPH_H;
@@ -258,17 +559,13 @@ impl Chat {
             }
         }
 
+        window.scroll_bar(width - SCROLL_W - 2, STATUS_H + 2, track(window), self.row_count, self.lines, first, DIM);
+
         // The line being typed: its end stays visible when it grows long.
-        let y = H - INPUT_H;
-        window.fill(0, y, W, INPUT_H, BAR);
-        window.fill(MARGIN - 4, y + 4, W - 2 * MARGIN + 8, INPUT_H - 8, FIELD);
-        let typed = self.input.as_str();
-        let room = COLS - 3;
-        let mut shown = typed;
-        while shown.chars().count() > room {
-            let skip = shown.chars().next().map_or(1, char::len_utf8);
-            shown = &shown[skip..];
-        }
+        let y = height - INPUT_H;
+        window.fill(0, y, width, INPUT_H, BAR);
+        window.fill(MARGIN - 4, y + 4, width - 2 * MARGIN + 8, INPUT_H - 8, FIELD);
+        let shown = tail(self.input.as_str(), self.cols - 3);
         let x = window.text(MARGIN, y + 7, "> ", AMBER);
         let x = window.text(x, y + 7, shown, TEXT);
         window.fill(x + 1, y + 6, 2, GLYPH_H + 2, AMBER);
@@ -291,18 +588,18 @@ impl Chat {
         for &b in b"{\"model\":" {
             push(b);
         }
-        json::write_string(s.model.as_bytes(), &mut push);
+        json::write_string(s.model.as_str().as_bytes(), &mut push);
         for &b in b",\"max_tokens\":" {
             push(b);
         }
-        for &b in s.max_tokens.as_bytes() {
+        for &b in s.max_tokens.as_str().as_bytes() {
             push(b);
         }
-        if !s.openai && !s.system.is_empty() {
+        if !s.openai && !s.system.len() == 0 {
             for &b in b",\"system\":" {
                 push(b);
             }
-            json::write_string(s.system.as_bytes(), &mut push);
+            json::write_string(s.system.as_str().as_bytes(), &mut push);
         }
         for &b in b",\"messages\":[" {
             push(b);
@@ -325,8 +622,8 @@ impl Chat {
             json::write_string(text, &mut *push);
             push(b'}');
         };
-        if s.openai && !s.system.is_empty() {
-            message("system", s.system.as_bytes(), &mut push);
+        if s.openai && !s.system.len() == 0 {
+            message("system", s.system.as_str().as_bytes(), &mut push);
         }
         for m in &self.messages[..self.count] {
             let role = match m.role {
@@ -347,8 +644,8 @@ impl Chat {
         if typed.is_empty() {
             return;
         }
-        if self.settings.key.is_empty() || self.settings.model.is_empty() {
-            self.note("Set \"model\" and \"key\" in /etc/chat.conf first, then open Chat again.");
+        if !self.ready() {
+            self.form = Some(Form::new());
             return;
         }
         // The typed line moves into the conversation.
@@ -372,15 +669,15 @@ impl Chat {
         };
         let mut headers = Text::<512>::new();
         if self.settings.openai {
-            headers.push_str("Authorization: Bearer ").push_str(self.settings.key);
+            headers.push_str("Authorization: Bearer ").push_str(self.settings.key.as_str());
         } else {
-            headers.push_str("x-api-key: ").push_str(self.settings.key);
+            headers.push_str("x-api-key: ").push_str(self.settings.key.as_str());
             headers.push_str("\nanthropic-version: 2023-06-01");
         }
         headers.push_str("\nContent-Type: application/json");
 
         let started = uptime_ms();
-        let outcome = net::http(self.settings.url, headers.as_str(), &request[..length], &mut reply[..]);
+        let outcome = net::http(self.settings.url.as_str(), headers.as_str(), &request[..length], &mut reply[..]);
         let mut failed = true;
         match outcome {
             Err(reason) => {
@@ -472,6 +769,11 @@ impl Chat {
                 let keep = text.char_indices().last().map_or(0, |(at, _)| at);
                 self.input.truncate(keep);
             }
+            KEY_F3 => self.form = Some(Form::new()),
+            KEY_PAGE_UP => self.scroll += self.lines.saturating_sub(1),
+            KEY_PAGE_DOWN => self.scroll = self.scroll.saturating_sub(self.lines.saturating_sub(1)),
+            KEY_HOME => self.scroll = MAX_ROWS,
+            KEY_END => self.scroll = 0,
             KEY_UP => self.scroll += 3,
             KEY_DOWN => self.scroll = self.scroll.saturating_sub(3),
             _ => {
@@ -507,33 +809,93 @@ fn main() {
         status_color: GREEN,
         settings,
         labels: [(0, 0); 3],
+        cols: 8,
+        lines: 1,
+        form: None,
     };
     // Labels first, so they are never moved or forgotten.
-    let model_label = if chat.settings.model.is_empty() { "Model" } else { chat.settings.model };
-    for (slot, label) in [LABEL_YOU, model_label, LABEL_NOTE].into_iter().enumerate() {
+    for (slot, label) in [LABEL_YOU, "", LABEL_NOTE].into_iter().enumerate() {
         let start = chat.used;
-        let label = &label.as_bytes()[..label.len().min(COLS)];
-        chat.history[start..start + label.len()].copy_from_slice(label);
-        chat.used += label.len();
-        chat.labels[slot] = (start, chat.used);
+        chat.history[start..start + label.len()].copy_from_slice(label.as_bytes());
+        chat.used += if slot == 1 { LABEL_ROOM } else { label.len() };
+        chat.labels[slot] = (start, start + label.len());
     }
+    chat.label_model();
 
-    if chat.settings.key.is_empty() || chat.settings.model.is_empty() {
-        chat.status = "not set up";
-        chat.status_color = AMBER;
-        chat.note(
-            "Chat needs an API key. Put these lines in /etc/chat.conf (for example with Notes: \"notes /etc/chat.conf\"), then open Chat again:\n\n  model=<name of the model>\n  key=<your API key>\n\nFor a server that speaks the OpenAI chat format, add:\n\n  url=https://<server>/v1/chat/completions\n  format=openai",
-        );
+    if chat.ready() {
+        chat.note("Type a message and press Enter. Up and Down, Page Up and Page Down or the wheel scroll.");
     } else {
-        chat.note("Type a message and press Enter. Up and Down scroll.");
+        (chat.status, chat.status_color) = ("not set up", AMBER);
+        chat.note("Chat needs a model and an API key: press F3, or click Settings at the top.");
+        chat.form = Some(Form::new());
     }
 
+    window.allow_resize();
     chat.draw(&mut window);
+    // While the scroll bar is held: pointer offset inside its thumb.
+    let mut held = None;
     loop {
-        match window.wait_event(60_000) {
-            Event::Key(key) => chat.key(key, &mut window),
-            _ => continue,
+        let mut event = window.wait_event(60_000);
+        let mut changed = false;
+        // Deal with everything that is waiting before drawing: pasted text
+        // arrives faster than windows can be drawn.
+        while event != Event::None {
+            changed |= chat.event(event, &mut held, &mut window);
+            event = window.wait_event(0);
         }
-        chat.draw(&mut window);
+        if changed {
+            chat.draw(&mut window);
+        }
+    }
+}
+
+impl Chat {
+    /// Returns whether the window has to be drawn again.
+    fn event(&mut self, event: Event, held: &mut Option<i32>, window: &mut Window) -> bool {
+        if let Event::Resize { width, height } = event {
+            window.resize(width, height);
+            return true;
+        }
+        if let Some(form) = self.form.as_mut() {
+            let outcome = match event {
+                Event::Key(key) => form.key(key),
+                Event::MouseDown { x, y, button: LEFT_BUTTON } => form.click(x, y, window.width),
+                _ => return false,
+            };
+            self.settle(outcome);
+            return true;
+        }
+        let max_scroll = self.row_count.saturating_sub(self.lines);
+        let drag_to = |chat: &mut Chat, y: i32, offset: i32| {
+            let first = scroll_first(track(window), chat.row_count, chat.lines, y - STATUS_H - 2 - offset);
+            chat.scroll = max_scroll - first.min(max_scroll);
+        };
+        match event {
+            Event::Key(key) => self.key(key, window),
+            Event::Wheel(clicks) => self.scroll = (self.scroll as i32 - clicks * 3).max(0) as usize,
+            Event::MouseDown { x, y, button: LEFT_BUTTON } if y < STATUS_H => {
+                if x < window.width - MARGIN - SETTINGS_W {
+                    return false;
+                }
+                self.form = Some(Form::new());
+            }
+            Event::MouseDown { x, y, button: LEFT_BUTTON } if x >= window.width - SCROLL_W - 4 && max_scroll > 0 => {
+                let (top, height) = scroll_thumb(track(window), self.row_count, self.lines, max_scroll - self.scroll);
+                let inside = y - STATUS_H - 2 - top;
+                let offset = if (0..height).contains(&inside) { inside } else { height / 2 };
+                *held = Some(offset);
+                drag_to(self, y, offset);
+            }
+            Event::MouseMove { y, buttons, .. } if buttons & LEFT_BUTTON != 0 => {
+                let Some(offset) = *held else { return false };
+                drag_to(self, y, offset);
+            }
+            Event::MouseUp { .. } => {
+                *held = None;
+                return false;
+            }
+            _ => return false,
+        }
+        true
     }
 }

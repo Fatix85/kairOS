@@ -158,6 +158,11 @@ pub fn on_key(extended: bool, key: u8, released: bool) {
             (Some(i), _) => input::push([input::UP, input::DOWN, input::LEFT, input::RIGHT][i as usize]),
             (None, 0x1C) => input::push(input::ENTER),
             (None, 0x35) => input::push('/' as Key),
+            (None, 0x47) => input::push(input::HOME),
+            (None, 0x49) => input::push(input::PAGE_UP),
+            (None, 0x4F) => input::push(input::END),
+            (None, 0x51) => input::push(input::PAGE_DOWN),
+            (None, 0x53) => input::push(input::DELETE),
             (None, 0x5B) | (None, 0x5C) => input::push(input::SUPER),
             _ => {}
         }

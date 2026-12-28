@@ -40,3 +40,21 @@ pub static PROGRAMS: &[Program] = &[
 pub fn find(name: &str) -> Option<&'static Program> {
     PROGRAMS.iter().find(|p| p.name == name)
 }
+
+const VERSION_FILE: &str = "/etc/version";
+
+/// After the kernel has been updated, bring the copies in /bin in step with
+/// the programs it was built with. The user's own files stay as they are.
+pub fn refresh() {
+    use crate::fs;
+    if fs::usage().is_err() || fs::read(VERSION_FILE).is_ok_and(|text| text == crate::VERSION.as_bytes()) {
+        return;
+    }
+    for program in PROGRAMS {
+        let path = alloc::format!("/bin/{}.kxp", program.name);
+        if !fs::read(&path).is_ok_and(|image| image == program.image) && fs::write(&path, program.image).is_err() {
+            return; // no room; the copies in the kernel are used then
+        }
+    }
+    let _ = fs::write(VERSION_FILE, crate::VERSION.as_bytes());
+}

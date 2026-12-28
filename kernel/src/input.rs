@@ -20,10 +20,16 @@ pub const UP: Key = 0x11_0001;
 pub const DOWN: Key = 0x11_0002;
 pub const LEFT: Key = 0x11_0003;
 pub const RIGHT: Key = 0x11_0004;
+pub const PAGE_UP: Key = 0x11_0005;
+pub const PAGE_DOWN: Key = 0x11_0006;
+pub const HOME: Key = 0x11_0007;
+pub const END: Key = 0x11_0008;
+pub const DELETE: Key = 0x11_0009;
 /// Function keys F1..F12 are F1 + (n - 1).
 pub const F1: Key = 0x11_0101;
 pub const F2: Key = F1 + 1;
 pub const F4: Key = F1 + 3;
+pub const F11: Key = F1 + 10;
 pub const F12: Key = F1 + 11;
 /// Arrow keys pressed together with Alt: ALT_UP + (0..4) in the order
 /// up, down, left, right.
@@ -31,7 +37,7 @@ pub const ALT_UP: Key = 0x11_0201;
 pub const ALT_TAB: Key = 0x11_0210;
 pub const SUPER: Key = 0x11_0211;
 
-const SIZE: usize = 128;
+const SIZE: usize = 1024;
 
 struct Queue {
     buf: [Key; SIZE],
@@ -103,26 +109,43 @@ pub fn raw_pending() -> bool {
 /// UTF-8 decoder state for the serial port: (code so far, bytes missing).
 static UTF8: Racy<(u32, u8)> = Racy::new((0, 0));
 
+/// Between these two bytes, serial input is typed into the window that has
+/// the focus instead of the terminal. Used for pasting from the computer an
+/// emulator runs on.
+const PASTE_START: u8 = 0x02;
+const PASTE_END: u8 = 0x04;
+static PASTING: Racy<bool> = Racy::new(false);
+
+fn push_serial(key: Key) {
+    if *PASTING.get() {
+        push(key);
+    } else {
+        push_terminal(key);
+    }
+}
+
 /// Called from the IRQ4 handler: move received bytes into the queue.
 pub fn on_serial_irq() {
     let utf8 = UTF8.get();
     while let Some(byte) = serial::read_byte() {
         match byte {
+            PASTE_START => *PASTING.get() = true,
+            PASTE_END => *PASTING.get() = false,
             // Continuation byte of a multi-byte character.
             0x80..=0xBF if utf8.1 > 0 => {
                 utf8.0 = (utf8.0 << 6) | (byte & 0x3F) as u32;
                 utf8.1 -= 1;
                 if utf8.1 == 0 {
-                    push_terminal(utf8.0);
+                    push_serial(utf8.0);
                 }
             }
             0xC0..=0xDF => *utf8 = ((byte & 0x1F) as u32, 1),
             0xE0..=0xEF => *utf8 = ((byte & 0x0F) as u32, 2),
             0xF0..=0xF7 => *utf8 = ((byte & 0x07) as u32, 3),
-            b'\r' | b'\n' => push_terminal(ENTER),
-            0x08 | 0x7F => push_terminal(BACKSPACE),
-            0x03 => push_terminal(CTRL_C),
-            0x20..=0x7E => push_terminal(byte as Key),
+            b'\r' | b'\n' => push_serial(ENTER),
+            0x08 | 0x7F => push_serial(BACKSPACE),
+            0x03 => push_serial(CTRL_C),
+            0x20..=0x7E => push_serial(byte as Key),
             _ => utf8.1 = 0,
         }
     }

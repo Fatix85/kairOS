@@ -21,14 +21,19 @@ pub const MAX_WINDOWS: usize = 8;
 pub const SURFACE_BASE: u32 = 0x8000_0000;
 
 const MIN_SIZE: u32 = 32;
-const MAX_WIDTH: u32 = 800;
-const MAX_HEIGHT: u32 = 600;
-const QUEUE: usize = 32;
+const MAX_WIDTH: u32 = 3840;
+const MAX_HEIGHT: u32 = 2400;
+const QUEUE: usize = 256;
 
 pub const EVENT_KEY: u32 = 1;
 pub const EVENT_MOUSE_DOWN: u32 = 2;
 pub const EVENT_MOUSE_UP: u32 = 3;
 pub const EVENT_MOUSE_MOVE: u32 = 4;
+/// The wheel turned: c = clicks, down counts up.
+pub const EVENT_WHEEL: u32 = 5;
+/// The window has another size now, a x b; the program should ask for a
+/// surface to match (only sent to programs that said they can).
+pub const EVENT_RESIZE: u32 = 6;
 
 #[derive(Clone, Copy, Default)]
 pub struct Event {
@@ -45,6 +50,7 @@ pub struct UserWindow {
     pub width: u32,
     pub height: u32,
     pub title: FmtBuf<24>,
+    pub resizable: bool,
     events: [Event; QUEUE],
     head: usize,
     tail: usize,
@@ -96,6 +102,7 @@ pub fn create(owner: u32, dir: u32, width: u32, height: u32, title: &str) -> Opt
             width,
             height,
             title: name,
+            resizable: false,
             events: [Event::default(); QUEUE],
             head: 0,
             tail: 0,
@@ -103,6 +110,48 @@ pub fn create(owner: u32, dir: u32, width: u32, height: u32, title: &str) -> Opt
         });
         sched::notify_all();
         Some(SURFACE_BASE)
+    })
+}
+
+/// The calling program can deal with windows of other sizes.
+pub fn allow_resize(owner: u32) -> bool {
+    util::without_interrupts(|| {
+        let window = slot_of(owner).and_then(|s| WINDOWS.get()[s].as_mut());
+        window.map(|w| w.resizable = true).is_some()
+    })
+}
+
+/// Replace the calling program's surface by one of another size, all black.
+/// On failure the old one stays.
+pub fn resize(owner: u32, dir: u32, width: u32, height: u32) -> bool {
+    if !(MIN_SIZE..=MAX_WIDTH).contains(&width) || !(MIN_SIZE..=MAX_HEIGHT).contains(&height) {
+        return false;
+    }
+    util::without_interrupts(|| {
+        let Some(window) = slot_of(owner).and_then(|s| WINDOWS.get()[s].as_mut()) else {
+            return false;
+        };
+        let count = |w: u32, h: u32| (w * h * 4).div_ceil(PAGE_SIZE);
+        let (old, new) = (count(window.width, window.height), count(width, height));
+        let Some(surface) = memory::alloc_contiguous(new as usize) else {
+            return false;
+        };
+        unsafe { core::ptr::write_bytes(surface as *mut u8, 0, (new * FRAME_SIZE) as usize) };
+        for i in 0..old {
+            if let Some(frame) = paging::unmap(dir, SURFACE_BASE + i * PAGE_SIZE) {
+                memory::free_frame(frame);
+            }
+        }
+        for i in 0..new {
+            // Page tables may be needed, and memory may just have run out;
+            // the program then faults on the missing part and is ended.
+            if !paging::map(dir, SURFACE_BASE + i * PAGE_SIZE, surface + i * FRAME_SIZE, paging::WRITABLE | paging::USER) {
+                memory::free_frame(surface + i * FRAME_SIZE);
+            }
+        }
+        (window.surface, window.width, window.height) = (surface, width, height);
+        window.dirty = None;
+        true
     })
 }
 
@@ -163,6 +212,7 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub title: FmtBuf<24>,
+    pub resizable: bool,
 }
 
 pub fn info(slot: usize) -> Option<Info> {
@@ -170,7 +220,7 @@ pub fn info(slot: usize) -> Option<Info> {
         WINDOWS.get()[slot].as_ref().map(|w| {
             let mut title = FmtBuf::new();
             let _ = title.write_str(w.title.as_str());
-            Info { owner: w.owner, surface: w.surface, width: w.width, height: w.height, title }
+            Info { owner: w.owner, surface: w.surface, width: w.width, height: w.height, title, resizable: w.resizable }
         })
     })
 }
