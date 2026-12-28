@@ -13,15 +13,54 @@ w kodzie. Po polsku jest tylko ta dokumentacja.
 > **In English.** KairOS is a hobby operating system for x86 PCs written from
 > scratch by Mateusz Fatek: its own boot loader, a Rust kernel with
 > preemptive multitasking and protected user programs, a windowed desktop,
-> a copy-on-write file system with checksums and snapshots (KFS), a TCP/IP
-> stack, TLS 1.3 with its own cryptography, an Intel HD Audio driver and
-> a chat window for language models over their web APIs. No code from Linux,
-> BSD or Windows. Everything inside the system is in English; the
+> a TCP/IP stack, TLS 1.3 with its own cryptography, an Intel HD Audio driver
+> and a chat window for language models over their web APIs. It has its own
+> file system, KFS: copy-on-write, a checksum on every block, instant
+> snapshots. No code from Linux, BSD or Windows, and no third-party
+> libraries. Low-level by design: Rust without the standard library plus
+> a little assembly, talking to the hardware directly. Small: about 19,000
+> lines; the kernel with its fourteen built-in programs is about 370 KB and
+> runs in 8 MB of memory. Nothing runs in the background, nothing is sent
+> anywhere unasked. Everything inside the system is in English; the
 > documentation below is in Polish. So far it has been run only in the QEMU
 > emulator, never on real hardware. A ready-to-boot disk image is in
 > `obrazy/`; `docs/demo-0.7.mp4` is a short walkthrough.
 
 ![Pulpit KairOS](docs/screen-apps.png)
+
+## Czym KairOS jest
+
+To kompletny, mały system operacyjny napisany od pierwszego bajtu sektora
+startowego: nie dystrybucja Linuksa, nie nakładka na cudzy system i nie klon
+żadnego z istniejących.
+
+- **Wszystko własne.** Bootloader, jądro, sterowniki, system plików, stos
+  sieciowy, TLS, kryptografia, pulpit i programy powstały w tym projekcie.
+  Jedyne zapożyczenie to lista publicznych urzędów certyfikacji (`NOTICE.md`).
+- **Własny system plików, KFS.** Niczego nie nadpisuje w miejscu
+  (copy-on-write), każdy blok ma sumę kontrolną, a migawka całego dysku
+  powstaje w ułamku sekundy i nic nie kosztuje. Nie jest zgodny z FAT, NTFS
+  ani ext — i nie próbuje być.
+- **Własne formaty.** Protokół startu, format programów (KXP) i wywołania
+  systemowe są zaprojektowane dla tego systemu, nie odziedziczone.
+- **Niskopoziomowy.** Rust bez biblioteki standardowej plus niezbędne
+  minimum asemblera; jądro rozmawia ze sprzętem bezpośrednio, bez warstw
+  pośrednich i bez cudzych bibliotek.
+- **Bez balastu.** Nie ma usług w tle, telemetrii, sklepu, kont w chmurze,
+  reklam ani aktualizacji, o które nikt nie prosił. Po starcie działa to,
+  co widać w poleceniu `threads` — kilka wątków. Do sieci system nie wysyła
+  niczego sam z siebie, a każde żądanie programu trafia do dziennika (`net log`).
+- **Mały.** Około 19 tysięcy wierszy kodu. Jądro razem z czternastoma
+  wbudowanymi programami to ok. 370 KB; cały obraz dysku ma 16 MB, z czego
+  większość jest pusta. Wystarcza mu procesor klasy Pentium i 8 MB pamięci.
+- **Prywatny z założenia.** Sumy kontrolne danych, szyfrowanie plików,
+  sejf na hasła, wyłącznik sieci i uruchamianie tylko zatwierdzonych
+  programów są częścią systemu, a nie dodatkami (`docs/FUNKCJE-20.md`).
+
+Czym nie jest: systemem do codziennej pracy. Działa dotąd wyłącznie
+w emulatorze QEMU, nie uruchomi programów z Windowsa ani Linuksa, nie ma
+przeglądarki ani Wi-Fi. Jego szybkości na prawdziwym sprzęcie nikt jeszcze
+nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 
 ## Co potrafi wersja 0.8
 
@@ -49,7 +88,7 @@ w kodzie. Po polsku jest tylko ta dokumentacja.
 - ma terminal z powłoką (`help` pokazuje polecenia) i monitor systemu,
 - przy awarii jądra pokazuje czytelny ekran, także po przepełnieniu stosu.
 
-Jądro razem z programami to ok. 310 KB. Wymagania: procesor klasy Pentium
+Jądro razem z programami to ok. 370 KB. Wymagania: procesor klasy Pentium
 lub nowszy, 8 MB RAM (wygodnie od 32 MB).
 
 ## Uruchamianie
