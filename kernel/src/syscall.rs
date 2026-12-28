@@ -6,7 +6,7 @@
 
 use crate::interrupts::Frame;
 use crate::uwin::{self, Event};
-use crate::{console, font, fs, paging, process, sched, serial, status, timer, wm};
+use crate::{console, font, fs, paging, process, rtc, sched, serial, status, timer, wm};
 use core::fmt::Write;
 
 pub const SYS_EXIT: u32 = 1;
@@ -16,6 +16,7 @@ pub const SYS_UPTIME: u32 = 4;
 pub const SYS_ID: u32 = 5;
 pub const SYS_YIELD: u32 = 6;
 pub const SYS_CLOCK: u32 = 7;
+pub const SYS_DATE: u32 = 8;
 pub const SYS_WINDOW: u32 = 16;
 pub const SYS_PRESENT: u32 = 17;
 pub const SYS_EVENT: u32 = 18;
@@ -61,6 +62,10 @@ pub fn dispatch(frame: &mut Frame) {
             let (h, m, s) = status::clock();
             h * 3600 + m * 60 + s
         }
+        SYS_DATE => {
+            let now = rtc::now();
+            now.year << 16 | now.month << 8 | now.day
+        }
         SYS_WINDOW => window(frame.ebx, frame.ecx, frame.edx),
         SYS_RESIZABLE => uwin::allow_resize(sched::current_id()) as u32,
         SYS_RESIZE => {
@@ -74,7 +79,7 @@ pub fn dispatch(frame: &mut Frame) {
         }
         SYS_EVENT => event(frame.ebx, frame.ecx),
         SYS_FONT => copy_font(frame.ebx, frame.ecx),
-        SYS_GLYPH => char::from_u32(frame.ebx).map_or(b'?' as u32, |c| font::glyph_for(c) as u32),
+        SYS_GLYPH => glyph(frame.ebx),
         SYS_FILE_READ => file_read(frame.ebx),
         SYS_FILE_WRITE => file_write(frame.ebx),
         SYS_DIR_LIST => dir_list(frame.ebx),
@@ -156,6 +161,16 @@ fn event(buffer: u32, timeout_ms: u32) -> u32 {
     let Event { kind, a, b, c } = event.unwrap_or_default();
     unsafe { (buffer as *mut [u32; 4]).write_unaligned([kind, a, b, c]) };
     kind
+}
+
+/// How to show a character: glyph number in bits 0-15, width in cells in
+/// bits 16-17, and one more than the index of its color, if it has one of
+/// its own, in bits 20-23. Bit 31 is always set.
+fn glyph(code: u32) -> u32 {
+    let c = char::from_u32(code).unwrap_or('?');
+    let glyph = font::glyph_for(c);
+    let color = font::color(glyph).map_or(0, |index| index as u32 + 1);
+    1 << 31 | color << 20 | (font::width(c) as u32) << 16 | glyph as u32
 }
 
 /// Copy the first `count` glyphs of the system font (16 bytes each) to

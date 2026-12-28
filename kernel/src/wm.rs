@@ -10,7 +10,7 @@
 //! pointer with Space as its button. A bar at the bottom shows the keys
 //! that apply at the moment.
 
-use crate::font::{GLYPH_H, GLYPH_W};
+use crate::font::{self, GLYPH_H, GLYPH_W};
 use crate::gfx::{self, Rect};
 use crate::input::{self, Key};
 use crate::sched::{self, State};
@@ -1312,7 +1312,7 @@ fn draw_terminal(clip: &Rect, client: Rect, focused: bool) {
         for col in first_col..end_col {
             let (glyph, fg, bg) = console::cell(col, row);
             let (x, y) = (client.x + col as i32 * CELL_W, client.y + row as i32 * CELL_H);
-            gfx::glyph(clip, x, y, glyph, fg, Some(bg));
+            gfx::glyph(clip, x, y, glyph, font::tint(glyph).unwrap_or(fg), Some(bg));
             if cursor == Some((col, row)) {
                 gfx::fill(clip, Rect::new(x, y + 13, CELL_W, 2), if focused { AMBER } else { DIM });
             }

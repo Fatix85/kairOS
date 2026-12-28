@@ -227,7 +227,7 @@ def main():
     for name in programs:
         fs.add(f"/bin/{name}.kxp", (user_out / f"{name}.kxp").read_bytes())
     fs.add("/home/welcome.txt", WELCOME.encode())
-    fs.add("/etc/keys", b"us\n")
+    fs.add("/etc/keys", b"pl\n")
     version = re.search(r'VERSION: &str = "([^"]+)"', (ROOT / "kernel" / "src" / "main.rs").read_text())[1]
     fs.add("/etc/version", version.encode())
     # Certificate authorities trusted for encrypted connections.

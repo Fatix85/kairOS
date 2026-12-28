@@ -42,7 +42,7 @@ const LINE_MAX: usize = 1000;
 
 /// Replace the line being typed (used when browsing history).
 fn replace_line(line: &mut String, new: &str) {
-    for _ in 0..line.chars().count() {
+    for _ in 0..line.chars().map(font::width).sum::<usize>() {
         kprint!("\x08 \x08");
     }
     line.clear();
@@ -64,7 +64,7 @@ fn read_line(history: &[String]) -> String {
                 return line;
             }
             BACKSPACE => {
-                if line.pop().is_some() {
+                for _ in 0..line.pop().map_or(0, font::width) {
                     kprint!("\x08 \x08");
                 }
             }

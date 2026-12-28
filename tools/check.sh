@@ -125,6 +125,9 @@ then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
 secure "chat: set up in its window"            "turns=1 last=hi" "$trust" "$chat" "~1.5" "!t e s t minus k e y" "!tab delete" "!h t t p s shift+semicolon slash slash k a i r o s dot t e s t shift+semicolon 8 4 4 3 slash v 1 slash m e s s a g e s ret" "~1" "!h i ret" "~2" "fetch http://10.0.2.2:8099/last.txt"
 secure "chat: settings remembered"             "key=test" "$chat" "~1.5" "!t e s t ret" "~1" reboot "cat /etc/chat.conf"
 
+conf='write /etc/chat.conf url=https://kairos.test:8443/v1/messages'
+secure "chat: conversation kept and continued" "turns=3 last=second" "$trust" "$conf" "append /etc/chat.conf model=test" "append /etc/chat.conf key=test-key" "$chat" "~1.5" "!f i r s t ret" "~2" reboot "~3" "net dns 10.0.2.2" "$chat" "~1.5" "!f5 ret" "~0.5" "!s e c o n d ret" "~2" "fetch http://10.0.2.2:8099/last.txt"
+
 # Sound: the emulator records what the sound card plays; the recording
 # is then measured.
 python3 - "$www/tone.wav" <<'PY'
@@ -229,4 +232,7 @@ expect "screen: another size"                   "1280x800, 32 bits" --mem 256 "s
 # A disk of an older version, with only the system on it replaced.
 cp build/kairos.img build/old.img; printf '\377' | dd of=build/old.img bs=1 seek=1000000 conv=notrunc 2>/dev/null
 dd if=build/kairos.img of=build/old.img bs=1M count=2 conv=notrunc 2>/dev/null
-expect "update: the user's disk goes on"        "0.11" --image build/old.img "write /etc/version 0.1" reboot "cat /etc/version"
+version=$(sed -n 's/.*VERSION: &str = "\(.*\)";/\1/p' kernel/src/main.rs)
+expect "update: the user's disk goes on"        "$version" --image build/old.img "write /etc/version 0.1" reboot "cat /etc/version"
+expect "keyboard: Alt letters as Windows sends them" "ćłŻ" "!w r i t e spc slash k spc ctrl+alt_r+c alt+l alt_r+shift+z ret" "~0.5" "cat /k"
+expect "font: marks and emoji, wrapped and erased" "Result: 27/27" "echo „a” — 🎉🚀 × ≠ ✓ żółć 漢" "!f11" "~0.3" "!f11" test

@@ -45,8 +45,9 @@ pub enum Event {
 
 pub const KEY_F3: u32 = 0x11_0103;
 pub const KEY_F5: u32 = 0x11_0105;
+pub const KEY_F6: u32 = 0x11_0106;
 
-const FONT_GLYPHS: usize = 320;
+const FONT_GLYPHS: usize = 768;
 static mut FONT: [u8; FONT_GLYPHS * 16] = [0; FONT_GLYPHS * 16];
 
 fn font_row(glyph: u16, row: usize) -> u8 {
@@ -54,28 +55,66 @@ fn font_row(glyph: u16, row: usize) -> u8 {
     unsafe { (&raw const FONT).cast::<u8>().add(glyph as usize * 16 + row).read() }
 }
 
-/// Glyph numbers of characters already looked up, plus one (zero means
-/// "not asked yet"). Covers Latin letters with accents.
-const CACHED: usize = 0x180;
-static mut GLYPHS: [u16; CACHED] = [0; CACHED];
+/// Colors of emoji; the same list as in the kernel's font_extra.rs.
+const COLORS: [u32; 7] = [0xFFCC4D, 0xFF6464, 0x5FD07A, 0x5CC8FF, 0xE8ECF4, 0xFFA040, 0xA9B2C4];
 
-/// Which glyph of the system font shows this character.
-pub fn glyph_for(c: char) -> u16 {
+/// How the system shows a character.
+#[derive(Clone, Copy)]
+struct Look(u32);
+
+impl Look {
+    fn glyph(self) -> u16 {
+        self.0 as u16
+    }
+
+    /// Cells it takes: 0, 1 or 2.
+    fn width(self) -> usize {
+        (self.0 >> 16 & 3) as usize
+    }
+
+    /// The color it brings along, or else `usual`.
+    fn color(self, usual: u32) -> u32 {
+        match (self.0 >> 20 & 0xF) as usize {
+            0 => usual,
+            index => COLORS.get(index - 1).copied().unwrap_or(usual),
+        }
+    }
+}
+
+/// Characters already asked about (zero: not yet): Latin letters with
+/// accents, then punctuation, arrows and symbols from U+2000 on.
+const LATIN: usize = 0x220;
+const SYMBOLS: usize = 0x800;
+static mut LOOKS: [u32; LATIN + SYMBOLS] = [0; LATIN + SYMBOLS];
+
+fn look(c: char) -> Look {
     let code = c as usize;
     if (0x20..0x7F).contains(&code) {
-        return code as u16;
+        return Look(1 << 16 | code as u32);
     }
-    if code >= CACHED {
-        return syscall(20, code as u32, 0, 0) as u16;
+    let slot = match code {
+        _ if code < LATIN => code,
+        0x2000.. if code < 0x2000 + SYMBOLS => LATIN + code - 0x2000,
+        _ => return Look(syscall(20, code as u32, 0, 0)),
+    };
+    unsafe {
+        let slot = (&raw mut LOOKS).cast::<u32>().add(slot);
+        if slot.read() == 0 {
+            slot.write(syscall(20, code as u32, 0, 0));
+        }
+        Look(slot.read())
     }
-    let slot = unsafe { (&raw mut GLYPHS).cast::<u16>().add(code) };
-    let cached = unsafe { slot.read() };
-    if cached != 0 {
-        return cached - 1;
-    }
-    let glyph = syscall(20, code as u32, 0, 0) as u16;
-    unsafe { slot.write(glyph + 1) };
-    glyph
+}
+
+/// Cells a character takes: 0 for marks that only change others, 1, or 2
+/// for emoji.
+pub fn char_width(c: char) -> usize {
+    look(c).width()
+}
+
+/// Cells a text takes.
+pub fn text_width(text: &str) -> usize {
+    text.chars().map(char_width).sum()
 }
 
 pub struct Window {
@@ -249,16 +288,19 @@ impl Window {
     /// wide and tall. Returns the x position after the text.
     pub fn text_scaled(&mut self, mut x: i32, y: i32, text: &str, scale: i32, color: u32) -> i32 {
         for ch in text.chars() {
-            let glyph = glyph_for(ch);
-            for row in 0..GLYPH_H {
-                let bits = font_row(glyph, row as usize);
-                for col in 0..GLYPH_W {
-                    if bits & (0x80 >> col) != 0 {
-                        self.fill(x + col * scale, y + row * scale, scale, scale, color);
+            let look = look(ch);
+            let color = look.color(color);
+            for part in 0..look.width() as u16 {
+                for row in 0..GLYPH_H {
+                    let bits = font_row(look.glyph() + part, row as usize);
+                    for col in 0..GLYPH_W {
+                        if bits & (0x80 >> col) != 0 {
+                            self.fill(x + col * scale, y + row * scale, scale, scale, color);
+                        }
                     }
                 }
+                x += GLYPH_W * scale;
             }
-            x += GLYPH_W * scale;
         }
         x
     }
@@ -269,7 +311,7 @@ impl Window {
 
     /// Text centered inside a rectangle.
     pub fn text_centered(&mut self, x: i32, y: i32, w: i32, h: i32, text: &str, color: u32) {
-        let tx = x + (w - text.chars().count() as i32 * GLYPH_W) / 2;
+        let tx = x + (w - text_width(text) as i32 * GLYPH_W) / 2;
         self.text(tx, y + (h - GLYPH_H) / 2, text, color);
     }
 }

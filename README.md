@@ -3,7 +3,7 @@
 Własny system operacyjny na komputery PC (x86), pisany od zera: własny
 bootloader, własne jądro, żadnego kodu z Linuksa, BSD ani Windowsa.
 
-Bieżąca wersja: **0.11 „Frania”** (2026-12-28).
+Bieżąca wersja: **0.12 „Frania”** (2026-12-28).
 
 **Natywna obsługa Claude'a:** okno czatu jest częścią systemu i łączy się
 z API Anthropic bezpośrednio, przez własny TLS 1.3 i własny stos TCP/IP — bez
@@ -25,13 +25,18 @@ w kodzie. Po polsku jest tylko ta dokumentacja.
 > snapshots. No code from Linux, BSD or Windows, and no third-party
 > libraries. Low-level by design: Rust without the standard library plus
 > a little assembly, talking to the hardware directly. Small: about 23,000
-> lines; the kernel with its fourteen built-in programs is about 420 KB and
+> lines; the kernel with its fourteen built-in programs is about 485 KB and
 > runs in 8 MB of memory. Nothing runs in the background, nothing is sent
 > anywhere unasked. Everything inside the system is in English; the
 > documentation below is in Polish. So far it has been run only in the QEMU
 > emulator (with BIOS and with UEFI firmware), never on real hardware.
 > A ready-to-boot disk image is in
 > `obrazy/`; `docs/demo-0.7.mp4` is a short walkthrough.
+
+![Rozmowa z Claude'em w oknie czatu KairOS-a](docs/chat-claude.png)
+
+*Pierwsza rozmowa z Claude'em z wnętrza KairOS-a, 28 grudnia 2026 (wersja
+0.11, w emulatorze). Znaki zapytania w miejscu emoji zniknęły w wersji 0.12.*
 
 ![Pulpit KairOS](docs/screen-apps.png)
 
@@ -58,7 +63,7 @@ startowego: nie dystrybucja Linuksa, nie nakładka na cudzy system i nie klon
   co widać w poleceniu `threads` — kilka wątków. Do sieci system nie wysyła
   niczego sam z siebie, a każde żądanie programu trafia do dziennika (`net log`).
 - **Mały.** Około 23 tysięcy wierszy kodu. Jądro razem z czternastoma
-  wbudowanymi programami to ok. 420 KB; cały obraz dysku ma 16 MB, z czego
+  wbudowanymi programami to ok. 485 KB; cały obraz dysku ma 16 MB, z czego
   większość jest pusta. Wystarcza mu procesor klasy Pentium i 8 MB pamięci.
 - **Prywatny z założenia.** Sumy kontrolne danych, szyfrowanie plików,
   sejf na hasła, wyłącznik sieci i uruchamianie tylko zatwierdzonych
@@ -69,7 +74,7 @@ w emulatorze QEMU, nie uruchomi programów z Windowsa ani Linuksa, nie ma
 przeglądarki ani Wi-Fi. Jego szybkości na prawdziwym sprzęcie nikt jeszcze
 nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 
-## Co potrafi wersja 0.10
+## Co potrafi wersja 0.12
 
 - startuje z dysku lub pendrive'a przez własny dwuetapowy bootloader (BIOS)
   albo przez własny program startowy UEFI (nowsze komputery),
@@ -100,7 +105,7 @@ nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 - ma terminal z powłoką (`help` pokazuje polecenia) i monitor systemu,
 - przy awarii jądra pokazuje czytelny ekran, także po przepełnieniu stosu.
 
-Jądro razem z programami to ok. 420 KB. Wymagania: procesor klasy Pentium
+Jądro razem z programami to ok. 485 KB. Wymagania: procesor klasy Pentium
 lub nowszy, 8 MB RAM (wygodnie od 32 MB).
 
 ## Uruchamianie
@@ -109,9 +114,9 @@ Gotowe obrazy leżą w folderze `obrazy/`:
 
 | Plik | Do czego |
 |---|---|
-| `kairos-0.11-frania.img` | obraz podstawowy (pulpit) |
-| `kairos-0.11-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
-| `kairos-0.11-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki na drugiej partycji pendrive'a |
+| `kairos-0.12-frania.img` | obraz podstawowy (pulpit) |
+| `kairos-0.12-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
+| `kairos-0.12-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki na drugiej partycji pendrive'a |
 
 ### W emulatorze (bez ryzyka, na zwykłym Windowsie)
 
@@ -131,14 +136,14 @@ plik. Git go pomija; nikomu go nie dawaj, jeśli jest na nim klucz.
 
 ### Na prawdziwym komputerze
 
-1. Wgraj `kairos-0.11-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
+1. Wgraj `kairos-0.12-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
    albo balenaEtcher. **Pendrive zostanie w całości nadpisany.**
 2. W ustawieniach BIOS-u komputera testowego włącz start z USB w trybie
    Legacy/CSM (nie czysty UEFI) oraz „USB Legacy Support” dla klawiatury i myszy.
 3. Uruchom komputer z pendrive'a.
 
 Komputer bez trybu Legacy (większość od ok. 2020 r.): wgraj tak samo
-`kairos-0.11-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
+`kairos-0.12-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
 i uruchom z pendrive'a. Dokładna instrukcja, z tabelą „co widać — co to
 znaczy”: `docs/PROBA-NA-LAPTOPIE.md`.
 
@@ -213,7 +218,7 @@ Legenda klawiszy jest zawsze widoczna na dole ekranu.
 | `beep [Hz] [ms]`, `play <plik.wav>` | ton próbny; odtworzenie pliku WAV (16 bitów, 44,1 lub 48 kHz) |
 | `usb` | urządzenia USB; `usb net rndis`, `ncm`, `ecm`, `auto`: jak rozmawiać z telefonem lub przejściówką |
 | `pci` | lista urządzeń na magistrali PCI (przyda się przy doborze laptopa) |
-| `keys pl` | polskie litery pod prawym Altem (`keys us` wraca do domyślnego) |
+| `keys us` | wyłącza polskie litery pod Altem (`keys pl` włącza; tak jest domyślnie) |
 | `test` | autotest jądra |
 | `panic stack` | celowa awaria jądra |
 
@@ -227,7 +232,7 @@ danych, w ułamku sekundy.
 W emulatorze większy dysk robi się, wydłużając plik obrazu, np. do 2 GB:
 
 ```
-qemu-img resize -f raw obrazy\kairos-0.11-frania.img 2G
+qemu-img resize -f raw obrazy\kairos-0.12-frania.img 2G
 ```
 
 a potem w terminalu KairOS-a: `disk grow`.
@@ -263,6 +268,13 @@ Menu → Chat (albo `chat` w terminalu). Za pierwszym razem otwiera się strona
 ustawień: usługa, model, klucz API, adres. Enter zapisuje; ustawienia
 zostają na stałe i wraca się do nich klawiszem F3. Na ekranie widać tylko
 początek i koniec klucza.
+
+Rozmowy zostają: każda jest plikiem w `/home/chats`. F5 pokazuje ich listę
+(Enter otwiera i pozwala rozmawiać dalej, dwa razy Delete usuwa), F6 zaczyna
+nową. Pliki nie są szyfrowane; zapisywanie wyłącza się w ustawieniach.
+
+Czcionka ma polskie, czeskie, słowackie, rumuńskie i zachodnie litery, znaki
+typograficzne i matematyczne oraz ok. 50 własnych, kolorowych emoji.
 
 Długiego klucza nie trzeba przepisywać. W emulatorze: skopiuj go w Windowsie,
 w oknie czatu wybierz pole „API key” i kliknij dwukrotnie

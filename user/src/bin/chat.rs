@@ -9,6 +9,12 @@
 //!   key=...
 //!   max_tokens=1024           (optional)
 //!   system=...                (optional instructions for the model)
+//!   history=off               (optional: keep no conversations)
+//!
+//! Every conversation is kept as a file in /home/chats (F5 lists them). It
+//! begins with the line "KairOS chat 1"; then, for each message, comes a
+//! line with who wrote it (U or M), its length in bytes and, for M, the
+//! model's name, followed by the text itself and a line break.
 #![no_std]
 #![no_main]
 
@@ -78,8 +84,22 @@ static mut REPLY_BYTES: [u8; REPLY] = [0; REPLY];
 static mut CONFIG_BYTES: [u8; 4096] = [0; 4096];
 static mut ANSWER_BYTES: [u8; 16 * 1024] = [0; 16 * 1024];
 
-/// Room for "F3 Settings" in the top bar.
-const SETTINGS_W: i32 = 11 * GLYPH_W;
+/// What the top bar offers: (key, name).
+const ACTIONS: [(&str, &str); 3] = [("F5", "History"), ("F6", "New"), ("F3", "Settings")];
+/// Width of all of them in characters, with three spaces in between.
+const ACTIONS_COLS: i32 = 10 + 3 + 6 + 3 + 11;
+
+/// Which of them is at this place, counted from the left end of the first.
+fn action_at(x: i32) -> Option<usize> {
+    let mut start = 0;
+    ACTIONS.iter().position(|(key, name)| {
+        let width = (key.len() + 1 + name.len()) as i32 * GLYPH_W;
+        let hit = (start..start + width).contains(&x);
+        start += width + 3 * GLYPH_W;
+        hit
+    })
+}
+
 /// Longest name of a model shown over its answers.
 const LABEL_ROOM: usize = 60;
 
@@ -101,6 +121,8 @@ struct Settings {
     key: Text<300>,
     system: Text<1024>,
     max_tokens: Text<8>,
+    /// Keep conversations as files.
+    keep: bool,
 }
 
 struct Chat {
@@ -123,6 +145,12 @@ struct Chat {
     lines: usize,
     /// The settings page, while it is open.
     form: Option<Form>,
+    /// The list of kept conversations, while it is open.
+    list: Option<List>,
+    /// File of this conversation in /home/chats; empty before the first
+    /// answer. `file_size` is where the next message goes.
+    file: Text<40>,
+    file_size: u64,
 }
 
 fn char_len(lead: u8) -> usize {
@@ -145,6 +173,7 @@ fn load_settings() -> Settings {
         key: Text::new(),
         system: Text::new(),
         max_tokens: Text::new(),
+        keep: true,
     };
     settings.url.push_str(ANTHROPIC_URL);
     settings.max_tokens.push_str("1024");
@@ -160,6 +189,7 @@ fn load_settings() -> Settings {
             "format" => settings.openai = value == "openai",
             "model" => replace(&mut settings.model, value),
             "key" => replace(&mut settings.key, value),
+            "history" => settings.keep = value != "off",
             "system" => replace(&mut settings.system, value),
             "max_tokens" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
                 replace(&mut settings.max_tokens, value)
@@ -185,6 +215,9 @@ fn save_settings(settings: &Settings) -> bool {
     if settings.system.len() > 0 {
         out.push_str("\nsystem=").push_str(settings.system.as_str());
     }
+    if !settings.keep {
+        out.push_str("\nhistory=off");
+    }
     out.push_str("\n");
     fs::write(CONFIG, out.as_str().as_bytes())
 }
@@ -194,7 +227,7 @@ fn save_settings(settings: &Settings) -> bool {
 /// Models to step through with the arrow keys; any other can be typed.
 const MODELS: [&str; 4] = ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"];
 
-const FIELDS: [&str; 4] = ["Service", "Model", "API key", "Address"];
+const FIELDS: [&str; 5] = ["Service", "Model", "API key", "Address", "Conversations"];
 const FIELD_Y: i32 = 84;
 const FIELD_STEP: i32 = 62;
 const FIELD_H: i32 = 26;
@@ -250,6 +283,7 @@ impl Form {
             KEY_ESC | KEY_F3 => return Outcome::Cancel,
             KEY_ENTER => return self.finish(),
             KEY_LEFT | KEY_RIGHT if self.selected == 0 => self.switch_service(),
+            KEY_LEFT | KEY_RIGHT | 32 if self.selected == 4 => self.draft.keep = !self.draft.keep,
             KEY_LEFT | KEY_RIGHT if self.selected == 1 && !self.draft.openai => {
                 let step = if key == KEY_RIGHT { 1 } else { MODELS.len() - 1 };
                 let now = MODELS.iter().position(|m| *m == self.draft.model.as_str());
@@ -292,6 +326,8 @@ impl Form {
             if (top..top + FIELD_H).contains(&y) && (MARGIN..width - MARGIN).contains(&x) {
                 if field == 0 && self.selected == 0 {
                     self.switch_service();
+                } else if field == 4 && self.selected == 4 {
+                    self.draft.keep = !self.draft.keep;
                 }
                 self.selected = field;
             }
@@ -323,6 +359,7 @@ impl Form {
                 1 if self.draft.openai => "as the server calls it",
                 1 => "Left/Right steps through the usual ones, or type another",
                 2 => "type it or paste it; Delete clears the field",
+                4 => "Left/Right changes it; F5 in the chat lists them",
                 _ if self.draft.openai => "of the server, up to .../v1/chat/completions",
                 _ => "usually stays as it is",
             };
@@ -340,11 +377,13 @@ impl Form {
                     mask(self.draft.key.as_str(), &mut masked);
                     masked.as_str()
                 }
+                4 if self.draft.keep => "kept in /home/chats, unencrypted",
+                4 => "not kept",
                 _ => self.draft.url.as_str(),
             };
             let room = ((width - 2 * MARGIN - 20) / GLYPH_W).max(1) as usize;
             let x = window.text(MARGIN + 8, y + 5, tail(shown, room), TEXT);
-            if selected && field != 0 {
+            if selected && !matches!(field, 0 | 4) {
                 window.fill(x + 1, y + 4, 2, GLYPH_H + 2, AMBER);
             }
         }
@@ -377,10 +416,16 @@ fn mask(key: &str, out: &mut Text<64>) {
     out.push_str("  (").push_num(key.len() as u64, 1).push_str(" characters)");
 }
 
-/// The end of a text, at most `room` characters.
+/// The end of a text, at most `room` cells wide.
 fn tail(text: &str, room: usize) -> &str {
-    let skip = text.chars().count().saturating_sub(room);
-    text.char_indices().nth(skip).map_or("", |(at, _)| &text[at..])
+    let mut left = text_width(text);
+    for (at, c) in text.char_indices() {
+        if left <= room {
+            return &text[at..];
+        }
+        left -= char_width(c);
+    }
+    ""
 }
 
 /// What the form does to a field, whatever its length.
@@ -404,7 +449,327 @@ impl<const N: usize> Edit for Text<N> {
     }
 }
 
+// --- kept conversations ----------------------------------------------------------
+
+const DIR: &str = "/home/chats";
+const FIRST_LINE: &[u8] = b"KairOS chat 1\n";
+const MAX_LISTED: usize = 256;
+const LIST_Y: i32 = STATUS_H + 8;
+const LIST_ROW: i32 = 24;
+
+#[derive(Clone, Copy)]
+struct Entry {
+    name: Text<40>,
+    /// Start of the first question; read when first shown.
+    title: Text<120>,
+    looked_up: bool,
+}
+
+const NO_ENTRY: Entry = Entry { name: Text::new(), title: Text::new(), looked_up: false };
+static mut ENTRIES: [Entry; MAX_LISTED] = [NO_ENTRY; MAX_LISTED];
+
+fn path_of(name: &str) -> Text<64> {
+    let mut path = Text::new();
+    path.push_str(DIR).push_str("/").push_str(name);
+    path
+}
+
+/// The line that introduces a message: (role, length, length of the line).
+fn parse_head(bytes: &[u8]) -> Option<(Role, usize, usize)> {
+    let end = bytes.iter().position(|&b| b == b'\n')?;
+    let mut words = core::str::from_utf8(&bytes[..end]).ok()?.split(' ');
+    let role = match words.next()? {
+        "U" => Role::User,
+        "M" => Role::Model,
+        _ => return None,
+    };
+    Some((role, words.next()?.parse().ok()?, end + 1))
+}
+
+/// Read the message at `offset` of a kept conversation into `out`; returns
+/// its role, how much of it fitted, and where the next one starts.
+fn read_message(path: &str, offset: u64, out: &mut [u8]) -> Option<(Role, usize, u64)> {
+    let mut head = [0u8; 160];
+    let size = fs::read_at(path, offset, &mut head)?;
+    let (role, length, head_length) = parse_head(&head[..size])?;
+    let room = length.min(out.len());
+    let start = offset + head_length as u64;
+    let mut got = fs::read_at(path, start, &mut out[..room])?;
+    // Cut short in the middle of a character? Leave the piece out.
+    while got > 0 && core::str::from_utf8(&out[..got]).is_err() {
+        got -= 1;
+    }
+    Some((role, got, start + length as u64 + 1))
+}
+
+enum Choice {
+    Stay,
+    Close,
+    Open(Text<40>),
+    Deleted(Text<40>),
+}
+
+struct List {
+    entries: &'static mut [Entry; MAX_LISTED],
+    count: usize,
+    selected: usize,
+    top: usize,
+    lines: usize,
+    /// Delete was pressed once.
+    sure: bool,
+    /// Scrolled by hand: the selected row may be out of view.
+    loose: bool,
+}
+
+impl List {
+    fn new() -> List {
+        let entries = unsafe { &mut *(&raw mut ENTRIES) };
+        let buffer = unsafe { &mut *(&raw mut REPLY_BYTES) };
+        let mut count = 0;
+        for line in fs::list(DIR, &mut buffer[..]).unwrap_or("").lines() {
+            // "F <size> <name>"
+            let mut words = line.splitn(3, ' ');
+            let (kind, _, name) = (words.next(), words.next(), words.next().unwrap_or(""));
+            if kind != Some("F") || !name.ends_with(".chat") || name.len() > 40 {
+                continue;
+            }
+            // Newest first; names begin with the date and time. When there
+            // are too many, the oldest are left out.
+            let at = entries[..count].iter().position(|e| e.name.as_str() < name).unwrap_or(count);
+            if at < MAX_LISTED {
+                count = (count + 1).min(MAX_LISTED);
+                entries.copy_within(at..count - 1, at + 1);
+                entries[at] = NO_ENTRY;
+                entries[at].name.push_str(name);
+            }
+        }
+        List { entries, count, selected: 0, top: 0, lines: 1, sure: false, loose: false }
+    }
+
+    fn look_up(entry: &mut Entry) {
+        entry.looked_up = true;
+        let mut text = [0u8; 100];
+        match read_message(path_of(entry.name.as_str()).as_str(), FIRST_LINE.len() as u64, &mut text) {
+            Some((_, length, _)) => {
+                let text = core::str::from_utf8(&text[..length]).unwrap_or("");
+                entry.title.push_str(text.lines().next().unwrap_or(""));
+            }
+            None => {
+                entry.title.push_str("(damaged)");
+            }
+        }
+    }
+
+    fn key(&mut self, key: u32) -> Choice {
+        let sure = core::mem::replace(&mut self.sure, false);
+        self.loose = false;
+        let last = self.count.saturating_sub(1);
+        match key {
+            KEY_ESC | KEY_F5 => return Choice::Close,
+            KEY_UP => self.selected = self.selected.saturating_sub(1),
+            KEY_DOWN => self.selected = (self.selected + 1).min(last),
+            KEY_PAGE_UP => self.selected = self.selected.saturating_sub(self.lines),
+            KEY_PAGE_DOWN => self.selected = (self.selected + self.lines).min(last),
+            KEY_HOME => self.selected = 0,
+            KEY_END => self.selected = last,
+            KEY_ENTER if self.count > 0 => return Choice::Open(self.entries[self.selected].name),
+            KEY_DELETE if self.count > 0 && !sure => self.sure = true,
+            KEY_DELETE if self.count > 0 => {
+                let name = self.entries[self.selected].name;
+                if fs::remove(path_of(name.as_str()).as_str()) {
+                    self.entries.copy_within(self.selected + 1..self.count, self.selected);
+                    self.count -= 1;
+                    self.selected = self.selected.min(self.count.saturating_sub(1));
+                    return Choice::Deleted(name);
+                }
+            }
+            _ => {}
+        }
+        Choice::Stay
+    }
+
+    fn track(window: &Window) -> i32 {
+        window.height - LIST_Y - 28
+    }
+
+    fn click(&mut self, x: i32, y: i32, held: &mut Option<i32>, window: &Window) -> Choice {
+        self.sure = false;
+        if x >= window.width - SCROLL_W - 4 && self.count > self.lines {
+            let (top, height) = scroll_thumb(Self::track(window), self.count, self.lines, self.top);
+            let inside = y - LIST_Y - top;
+            let offset = if (0..height).contains(&inside) { inside } else { height / 2 };
+            *held = Some(offset);
+            return self.drag(y, offset, window);
+        }
+        let row = self.top + ((y - LIST_Y).max(0) / LIST_ROW) as usize;
+        if y < LIST_Y || row >= self.count || row >= self.top + self.lines {
+            return Choice::Stay;
+        }
+        // The first click selects, the second one opens.
+        if self.selected == row {
+            return Choice::Open(self.entries[row].name);
+        }
+        self.selected = row;
+        Choice::Stay
+    }
+
+    fn drag(&mut self, y: i32, offset: i32, window: &Window) -> Choice {
+        self.loose = true;
+        self.top = scroll_first(Self::track(window), self.count, self.lines, y - LIST_Y - offset);
+        Choice::Stay
+    }
+
+    fn wheel(&mut self, clicks: i32) -> Choice {
+        self.loose = true;
+        self.top = (self.top as i32 + clicks * 3).max(0) as usize;
+        Choice::Stay
+    }
+
+    fn draw(&mut self, window: &mut Window, current: &str) {
+        let (width, height) = (window.width, window.height);
+        self.lines = (Self::track(window) / LIST_ROW).max(1) as usize;
+        self.top = self.top.min(self.count.saturating_sub(self.lines));
+        if !self.loose {
+            self.top = self.top.clamp((self.selected + 1).saturating_sub(self.lines), self.selected);
+        }
+        window.fill(0, 0, width, height, BG);
+        window.fill(0, 0, width, STATUS_H, BAR);
+        window.text(MARGIN, 4, "Conversations", TEXT);
+        if self.count == 0 {
+            window.text(MARGIN, LIST_Y + 4, "None yet. They are kept from the first answer on.", DIM);
+        }
+        for line in 0..self.lines.min(self.count - self.top) {
+            let index = self.top + line;
+            let entry = &mut self.entries[index];
+            if !entry.looked_up {
+                Self::look_up(entry);
+            }
+            let y = LIST_Y + line as i32 * LIST_ROW;
+            let selected = index == self.selected;
+            if selected {
+                window.fill(MARGIN - 6, y, width - 2 * MARGIN - SCROLL_W + 6, LIST_ROW, 0x2E3E6E);
+                window.fill(MARGIN - 6, y, 3, LIST_ROW, AMBER);
+            }
+            // 2026-12-28_193512.chat
+            let name = entry.name.as_str();
+            let mut when = Text::<32>::new();
+            match (name.get(..10), name.get(11..13), name.get(13..15)) {
+                (Some(day), Some(hour), Some(minute)) => when.push_str(day).push_str("  ").push_str(hour).push_str(":").push_str(minute),
+                _ => when.push_str(name),
+            };
+            let x = window.text(MARGIN, y + 4, when.as_str(), if name == current { GREEN } else { DIM });
+            let x = x + 2 * GLYPH_W;
+            let room = ((width - x - MARGIN - SCROLL_W) / GLYPH_W).max(0) as usize;
+            let mut title = entry.title.as_str();
+            while text_width(title) > room {
+                title = title.char_indices().last().map_or("", |(at, _)| &title[..at]);
+            }
+            window.text(x, y + 4, title, TEXT);
+        }
+        window.scroll_bar(width - SCROLL_W - 2, LIST_Y, Self::track(window), self.count, self.lines, self.top, DIM);
+        let y = height - 22;
+        if self.sure {
+            window.text(MARGIN, y, "Press Delete again to delete this conversation for good.", RED);
+        } else {
+            let mut x = MARGIN;
+            for (key, what) in [("Enter", "Open"), ("Delete", "Delete"), ("Esc", "Back")] {
+                x = window.text(x, y, key, AMBER) + GLYPH_W;
+                x = window.text(x, y, what, DIM) + 3 * GLYPH_W;
+            }
+        }
+        window.present();
+    }
+}
+
 impl Chat {
+    /// One of ACTIONS was chosen.
+    fn act(&mut self, action: Option<usize>) {
+        match action {
+            Some(0) => self.list = Some(List::new()),
+            Some(1) => {
+                self.start_over();
+                self.note("A new conversation.");
+            }
+            Some(2) => self.form = Some(Form::new()),
+            _ => {}
+        }
+    }
+
+    /// Empty the window; the file of the conversation, if any, stays.
+    fn start_over(&mut self) {
+        self.count = 0;
+        self.used = self.labels[2].1;
+        self.scroll = 0;
+        self.file.clear();
+        self.file_size = 0;
+        (self.status, self.status_color) = ("ready", GREEN);
+    }
+
+    fn choose(&mut self, choice: Choice) {
+        match choice {
+            Choice::Stay => {}
+            Choice::Close => self.list = None,
+            Choice::Deleted(name) => {
+                // What is on the screen would go on in a file of its own.
+                if name.as_str() == self.file.as_str() {
+                    self.start_over();
+                }
+            }
+            Choice::Open(name) => {
+                self.list = None;
+                self.start_over();
+                let path = path_of(name.as_str());
+                let text = unsafe { &mut *(&raw mut ANSWER_BYTES) };
+                let mut offset = FIRST_LINE.len() as u64;
+                while let Some((role, length, next)) = read_message(path.as_str(), offset, &mut text[..]) {
+                    self.add(role, &text[..length]);
+                    offset = next;
+                }
+                self.file = name;
+                self.file_size = offset;
+            }
+        }
+    }
+
+    /// Add the last question and its answer to the conversation's file.
+    fn keep_exchange(&mut self) -> bool {
+        // The request has been sent, so its buffer is free.
+        let out = unsafe { &mut *(&raw mut REQUEST_BYTES) };
+        let mut used = 0;
+        let mut put = |bytes: &[u8]| {
+            let room = bytes.len().min(out.len() - used);
+            out[used..used + room].copy_from_slice(&bytes[..room]);
+            used += room;
+        };
+        if self.file.len() == 0 {
+            fs::mkdir(DIR);
+            let ((year, month, day), now) = (date(), clock());
+            self.file.push_num(year as u64, 4).push_str("-").push_num(month as u64, 2).push_str("-").push_num(day as u64, 2);
+            self.file.push_str("_").push_num((now / 3600) as u64, 2).push_num((now / 60 % 60) as u64, 2);
+            self.file.push_num((now % 60) as u64, 2).push_str(".chat");
+            self.file_size = 0;
+            put(FIRST_LINE);
+        }
+        for m in &self.messages[self.count.saturating_sub(2)..self.count] {
+            let mut head = Text::<160>::new();
+            head.push_str(if m.role == Role::User { "U " } else { "M " }).push_num((m.end - m.start) as u64, 1);
+            if m.role == Role::Model {
+                head.push_str(" ").push_str(self.settings.model.as_str());
+            }
+            head.push_str("\n");
+            put(head.as_str().as_bytes());
+            put(&self.history[m.start..m.end]);
+            put(b"\n");
+        }
+        let saved = fs::write_at(path_of(self.file.as_str()).as_str(), self.file_size, &out[..used]) == Some(used);
+        if saved {
+            self.file_size += used as u64;
+        } else if self.file_size == 0 {
+            self.file.clear();
+        }
+        saved
+    }
+
     /// Act on what happened on the settings page.
     fn settle(&mut self, outcome: Outcome) {
         match outcome {
@@ -495,7 +860,10 @@ impl Chat {
                     (start, col, last_space) = (i, 0, None);
                     continue;
                 }
-                if col == self.cols {
+                let end = (i + char_len(byte)).min(message.end);
+                let c = core::str::from_utf8(&self.history[i..end]).ok().and_then(|s| s.chars().next());
+                let width = c.map_or(1, char_width);
+                if col + width > self.cols {
                     // Break at the last space on the row, if there was one.
                     let end = last_space.unwrap_or(i);
                     push(self.rows, Row { start, end, color });
@@ -507,7 +875,7 @@ impl Chat {
                 if byte == b' ' {
                     last_space = Some(i);
                 }
-                col += 1;
+                col += width;
                 i += char_len(byte);
             }
             push(self.rows, Row { start, end: message.end.max(start), color });
@@ -535,6 +903,10 @@ impl Chat {
             form.draw(window);
             return;
         }
+        if let Some(list) = self.list.as_mut() {
+            list.draw(window, self.file.as_str());
+            return;
+        }
         (self.cols, self.lines) = grid(window);
         self.layout();
         let (width, height) = (window.width, window.height);
@@ -542,9 +914,12 @@ impl Chat {
         window.fill(0, 0, width, STATUS_H, BAR);
         let model = if self.settings.model.len() == 0 { "no model set" } else { self.settings.model.as_str() };
         window.text(MARGIN, 4, model, TEXT);
-        let x = window.text(width - MARGIN - SETTINGS_W, 4, "F3", AMBER);
-        window.text(x + GLYPH_W, 4, "Settings", DIM);
-        let status_x = width - MARGIN - SETTINGS_W - (self.status.len() as i32 + 3) * GLYPH_W;
+        let mut x = width - MARGIN - ACTIONS_COLS * GLYPH_W;
+        for (key, name) in ACTIONS {
+            x = window.text(x, 4, key, AMBER) + GLYPH_W;
+            x = window.text(x, 4, name, DIM) + 3 * GLYPH_W;
+        }
+        let status_x = width - MARGIN - (ACTIONS_COLS + self.status.len() as i32 + 3) * GLYPH_W;
         window.text(status_x, 4, self.status, self.status_color);
 
         let max_scroll = self.row_count.saturating_sub(self.lines);
@@ -654,7 +1029,7 @@ impl Chat {
         line[..length].copy_from_slice(typed.as_bytes());
         self.add(Role::User, &line[..length]);
         self.input.clear();
-        self.status = "waiting for the model...";
+        self.status = "waiting...";
         self.status_color = AMBER;
         self.draw(window);
 
@@ -676,7 +1051,6 @@ impl Chat {
         }
         headers.push_str("\nContent-Type: application/json");
 
-        let started = uptime_ms();
         let outcome = net::http(self.settings.url.as_str(), headers.as_str(), &request[..length], &mut reply[..]);
         let mut failed = true;
         match outcome {
@@ -720,6 +1094,9 @@ impl Chat {
                 if used != 0 {
                     self.add(Role::Model, &text[..used]);
                     failed = false;
+                    if self.settings.keep && !self.keep_exchange() {
+                        self.note("This conversation could not be saved: is the disk full?");
+                    }
                 } else {
                     // Not an answer: show what the server said instead.
                     let mut note = Text::<400>::new();
@@ -754,8 +1131,7 @@ impl Chat {
             self.status = "failed";
             self.status_color = RED;
         } else {
-            let seconds = uptime_ms().wrapping_sub(started) / 1000;
-            self.status = if seconds < 5 { "ready" } else { "ready (that took a while)" };
+            self.status = "ready";
             self.status_color = GREEN;
         }
     }
@@ -769,7 +1145,7 @@ impl Chat {
                 let keep = text.char_indices().last().map_or(0, |(at, _)| at);
                 self.input.truncate(keep);
             }
-            KEY_F3 => self.form = Some(Form::new()),
+            KEY_F3 | KEY_F5 | KEY_F6 => self.act([KEY_F5, KEY_F6, KEY_F3].iter().position(|k| *k == key)),
             KEY_PAGE_UP => self.scroll += self.lines.saturating_sub(1),
             KEY_PAGE_DOWN => self.scroll = self.scroll.saturating_sub(self.lines.saturating_sub(1)),
             KEY_HOME => self.scroll = MAX_ROWS,
@@ -812,6 +1188,9 @@ fn main() {
         cols: 8,
         lines: 1,
         form: None,
+        list: None,
+        file: Text::new(),
+        file_size: 0,
     };
     // Labels first, so they are never moved or forgotten.
     for (slot, label) in [LABEL_YOU, "", LABEL_NOTE].into_iter().enumerate() {
@@ -865,6 +1244,23 @@ impl Chat {
             self.settle(outcome);
             return true;
         }
+        if let Some(list) = self.list.as_mut() {
+            let choice = match event {
+                Event::Key(key) => list.key(key),
+                Event::MouseDown { x, y, button: LEFT_BUTTON } => list.click(x, y, held, window),
+                Event::MouseMove { y, buttons, .. } if held.is_some() && buttons & LEFT_BUTTON != 0 => {
+                    list.drag(y, held.unwrap_or(0), window)
+                }
+                Event::MouseUp { .. } => {
+                    *held = None;
+                    return false;
+                }
+                Event::Wheel(clicks) => list.wheel(clicks),
+                _ => return false,
+            };
+            self.choose(choice);
+            return true;
+        }
         let max_scroll = self.row_count.saturating_sub(self.lines);
         let drag_to = |chat: &mut Chat, y: i32, offset: i32| {
             let first = scroll_first(track(window), chat.row_count, chat.lines, y - STATUS_H - 2 - offset);
@@ -874,10 +1270,11 @@ impl Chat {
             Event::Key(key) => self.key(key, window),
             Event::Wheel(clicks) => self.scroll = (self.scroll as i32 - clicks * 3).max(0) as usize,
             Event::MouseDown { x, y, button: LEFT_BUTTON } if y < STATUS_H => {
-                if x < window.width - MARGIN - SETTINGS_W {
+                let action = action_at(x - (window.width - MARGIN - ACTIONS_COLS * GLYPH_W));
+                if action.is_none() {
                     return false;
                 }
-                self.form = Some(Form::new());
+                self.act(action);
             }
             Event::MouseDown { x, y, button: LEFT_BUTTON } if x >= window.width - SCROLL_W - 4 && max_scroll > 0 => {
                 let (top, height) = scroll_thumb(track(window), self.row_count, self.lines, max_scroll - self.scroll);

@@ -12,7 +12,7 @@ rem Dzwiek idzie przez glosniki Windowsa. Gdyby emulator nie chcial wystartowac
 rem z powodu "audiodev", usun z ostatniej linii fragment od -audiodev do audiodev=snd.
 rem Port szeregowy (tylko z tego komputera) sluzy skryptowi wklej-do-kairosa.bat.
 setlocal
-set NOWY=%~dp0obrazy\kairos-0.11-frania.img
+set NOWY=%~dp0obrazy\kairos-0.12-frania.img
 set DYSK=%~dp0obrazy\moj-kairos.img
 set QEMU=qemu-system-i386.exe
 where %QEMU% >nul 2>nul

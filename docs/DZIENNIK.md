@@ -671,3 +671,29 @@ działa), a po wydaniu 0.11 także pierwsza rozmowa z prawdziwym modelem
   tego nie gwarantuje.
 - Bez pamięci na historię (poniżej ok. 3 MB wolnej) terminal ma stały
   rozmiar.
+
+
+## 0.12 — czcionka i zapisywane rozmowy (2026-12-28)
+
+### Zrobione
+
+- **Czcionka:** znaki typograficzne i matematyczne, ramki, litery czeskie,
+  słowackie, rumuńskie, węgierskie, skandynawskie; 54 własne emoji
+  o szerokości dwóch znaków, w kolorze (`tools/font_extra.py`). Znaki, które
+  tylko zmieniają sąsiadów (odcień skóry, warianty), nie zajmują miejsca.
+  Nieznany znak to pusta ramka, a nie znak zapytania.
+- **Polskie litery** pod Altem włączone domyślnie; działa też lewy Alt.
+- **Czat:** rozmowy w `/home/chats`, lista (F5), nowa rozmowa (F6). Plik
+  jest dopisywany, więc zawiera całość także wtedy, gdy najstarsze
+  wiadomości wypadły już z pamięci programu.
+
+### Błędy znalezione po drodze
+
+- Windows zamienia prawy Alt na Ctrl i Alt naraz, więc „ć” było odbierane
+  jako Ctrl+C.
+
+### Znane ograniczenia
+
+- Pismo chińskie, arabskie, cyrylica i reszta emoji: pusta ramka.
+- Formatowanie Markdown (`**`, `#`) czat pokazuje tak, jak przyszło.
+- Rozmowy nie są szyfrowane.

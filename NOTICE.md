@@ -17,6 +17,8 @@ elsewhere:
   through UEFI, is a set of 8x16 bitmaps drawn by `tools/font.py` from
   DejaVu Sans Mono (Bitstream Vera and DejaVu licenses, which allow this).
   When started by a BIOS, the system copies the BIOS's own font instead.
+  The typographic marks and emoji in `kernel/src/font_extra.rs` are not from
+  any font: they were drawn for this system (`tools/font_extra.py`).
 
 The algorithms themselves are implemented from their specifications:
 RFC 8439 (ChaCha20-Poly1305), RFC 7748 (X25519), RFC 8446 (TLS 1.3),

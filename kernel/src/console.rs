@@ -449,7 +449,16 @@ impl Console {
                     self.cx = self.cols - 1;
                 }
             }
-            _ => self.put_glyph(font::glyph_for(c)),
+            _ => {
+                let (glyph, width) = (font::glyph_for(c), font::width(c));
+                // A wide character is not torn apart at the edge.
+                if width == 2 && self.cx + 1 == self.cols {
+                    self.put_glyph(0);
+                }
+                for part in 0..width as u16 {
+                    self.put_glyph(glyph + part);
+                }
+            }
         }
     }
 

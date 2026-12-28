@@ -90,6 +90,7 @@ Dźwięk — później.
 | 0.9 | start przez UEFI: własny program startowy, czcionka w jądrze, system plików w pamięci | gotowe |
 | 0.10 | PAE, obraz 4K, zegar w procesorze; USB: klawiatury, myszy, huby, pendrive'y, sieć przez telefon | gotowe |
 | 0.11 | terminal z historią, okna o zmiennym rozmiarze, ustawienia czatu, aktualizacja w miejscu | gotowe |
+| 0.12 | pełniejsza czcionka i emoji, polskie litery z klawiatury od razu, zapisywane rozmowy | gotowe |
 
 Dalszy plan, przestawiony pod docelowy laptop, jest w `docs/PROJEKT-1.0.md`
 (kolejność wersji) i `docs/SPRZET-UX582ZW.md` (sprzęt).

@@ -17,6 +17,7 @@ mod console;
 mod cpu;
 mod crypto;
 mod font;
+mod font_extra;
 mod fs;
 mod gfx;
 mod heap;
@@ -51,7 +52,7 @@ use boot::BootInfo;
 use console::{AMBER, DIM, GREEN, RED};
 use core::panic::PanicInfo;
 
-pub const VERSION: &str = "0.11";
+pub const VERSION: &str = "0.12";
 pub const CODENAME: &str = "Frania";
 
 /// Boot log line: "[ ok ] description".

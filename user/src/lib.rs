@@ -91,6 +91,12 @@ pub fn clock() -> u32 {
     syscall(7, 0, 0, 0)
 }
 
+/// Today's date: (year, month, day).
+pub fn date() -> (u32, u32, u32) {
+    let packed = syscall(8, 0, 0, 0);
+    (packed >> 16, packed >> 8 & 0xFF, packed & 0xFF)
+}
+
 /// Start another program. `name` is a program name or the path of a
 /// program file; `param` is handed to it as its start-up text.
 pub fn spawn(name: &str, param: &str) -> Option<u32> {
@@ -109,6 +115,7 @@ pub fn param(buffer: &mut [u8]) -> &str {
 }
 
 /// Small text buffer on the stack, for building strings without a heap.
+#[derive(Clone, Copy)]
 pub struct Text<const N: usize> {
     bytes: [u8; N],
     len: usize,

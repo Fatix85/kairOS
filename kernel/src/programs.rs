@@ -56,5 +56,11 @@ pub fn refresh() {
             return; // no room; the copies in the kernel are used then
         }
     }
+    // Up to 0.11 disks came with the letter layer switched off. (One chosen
+    // by hand is stored without the line break.)
+    if fs::read("/etc/keys").is_ok_and(|text| text == b"us\n") {
+        let _ = fs::write("/etc/keys", b"pl\n");
+        crate::keyboard::set_layout(crate::keyboard::Layout::Pl);
+    }
     let _ = fs::write(VERSION_FILE, crate::VERSION.as_bytes());
 }

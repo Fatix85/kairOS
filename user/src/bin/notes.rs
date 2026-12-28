@@ -85,17 +85,23 @@ impl Editor {
                 col = 0;
                 continue;
             }
-            if col == self.cols {
+            let width = self.char_at(i).map_or(1, char_width);
+            if col + width > self.cols {
                 self.rows[count] = Row { start, end: i, hard: false };
                 count += 1;
                 start = i;
                 col = 0;
             }
-            col += 1;
+            col += width;
             i += char_len(byte);
         }
         self.rows[count] = Row { start, end: self.len, hard: true };
         self.row_count = count + 1;
+    }
+
+    fn char_at(&self, at: usize) -> Option<char> {
+        let end = (at + char_len(self.text[at])).min(self.len);
+        core::str::from_utf8(&self.text[at..end]).ok()?.chars().next()
     }
 
     fn slice(&self, start: usize, end: usize) -> &str {
@@ -236,7 +242,8 @@ impl Editor {
         }
         if (self.top..self.top + self.lines).contains(&row) {
             let cursor_y = TEXT_Y + (row - self.top) as i32 * GLYPH_H;
-            window.fill(MARGIN + col as i32 * GLYPH_W, cursor_y, 2, GLYPH_H, AMBER);
+            let x = text_width(self.slice(self.rows[row].start, self.cursor)) as i32 * GLYPH_W;
+            window.fill(MARGIN + x, cursor_y, 2, GLYPH_H, AMBER);
         }
         let track = height - HINT_H - STATUS_H - 4;
         window.scroll_bar(width - SCROLL_W - 2, STATUS_H + 2, track, self.row_count, self.lines, self.top, DIM);

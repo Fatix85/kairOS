@@ -239,14 +239,17 @@ pub fn glyph(clip: &Rect, x: i32, y: i32, index: u16, fg: u32, bg: Option<u32>) 
 /// Draw text with a transparent background; returns the x after it.
 pub fn text(clip: &Rect, mut x: i32, y: i32, s: &str, color: u32) -> i32 {
     for c in s.chars() {
-        glyph(clip, x, y, font::glyph_for(c), color, None);
-        x += GLYPH_W as i32;
+        let first = font::glyph_for(c);
+        for part in 0..font::width(c) as u16 {
+            glyph(clip, x, y, first + part, font::tint(first).unwrap_or(color), None);
+            x += GLYPH_W as i32;
+        }
     }
     x
 }
 
 pub fn text_width(s: &str) -> i32 {
-    (s.chars().count() * GLYPH_W) as i32
+    (s.chars().map(font::width).sum::<usize>() * GLYPH_W) as i32
 }
 
 /// Put one pixel, enlarged as the screen needs, straight onto the screen.

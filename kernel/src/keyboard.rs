@@ -8,7 +8,7 @@ use crate::input::{self, Key};
 use crate::port::inb;
 use crate::util::Racy;
 
-/// National letter layer under the right Alt key.
+/// National letter layer under the Alt keys.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
     Us,
@@ -57,7 +57,7 @@ struct State {
 }
 
 static STATE: Racy<State> = Racy::new(State {
-    layout: Layout::Us,
+    layout: Layout::Pl,
     shift: false,
     ctrl: false,
     alt: false,
@@ -180,14 +180,17 @@ pub fn on_key(extended: bool, key: u8, released: bool) {
             if c == 0 {
                 return;
             }
-            if st.ctrl && c.eq_ignore_ascii_case(&b'c') {
+            // Windows turns the right Alt key into Ctrl and Alt together, and
+            // an emulator passes that on: with it, Ctrl does not count.
+            if st.ctrl && !st.altgr && !st.alt && c.eq_ignore_ascii_case(&b'c') {
                 input::push(input::CTRL_C);
                 return;
             }
             if st.caps && c.is_ascii_alphabetic() {
                 c ^= 0x20;
             }
-            let out = if st.altgr { st.layout.alt(c).unwrap_or(c as char) } else { c as char };
+            // Alt on the left does the same: nothing else uses it with letters.
+            let out = if st.altgr || st.alt { st.layout.alt(c).unwrap_or(c as char) } else { c as char };
             input::push(out as Key);
         }
         _ => {}
