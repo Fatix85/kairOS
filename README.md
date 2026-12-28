@@ -3,7 +3,7 @@
 Własny system operacyjny na komputery PC (x86), pisany od zera: własny
 bootloader, własne jądro, żadnego kodu z Linuksa, BSD ani Windowsa.
 
-Bieżąca wersja: **0.8 „Frania”** (2026-11-10).
+Bieżąca wersja: **0.9 „Frania”** (2026-12-28).
 
 Autor: **Mateusz Fatek**. Licencja: MIT (plik `LICENSE`).
 
@@ -23,7 +23,8 @@ w kodzie. Po polsku jest tylko ta dokumentacja.
 > runs in 8 MB of memory. Nothing runs in the background, nothing is sent
 > anywhere unasked. Everything inside the system is in English; the
 > documentation below is in Polish. So far it has been run only in the QEMU
-> emulator, never on real hardware. A ready-to-boot disk image is in
+> emulator (with BIOS and with UEFI firmware), never on real hardware.
+> A ready-to-boot disk image is in
 > `obrazy/`; `docs/demo-0.7.mp4` is a short walkthrough.
 
 ![Pulpit KairOS](docs/screen-apps.png)
@@ -62,9 +63,10 @@ w emulatorze QEMU, nie uruchomi programów z Windowsa ani Linuksa, nie ma
 przeglądarki ani Wi-Fi. Jego szybkości na prawdziwym sprzęcie nikt jeszcze
 nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 
-## Co potrafi wersja 0.8
+## Co potrafi wersja 0.9
 
-- startuje z dysku lub pendrive'a przez własny dwuetapowy bootloader (BIOS),
+- startuje z dysku lub pendrive'a przez własny dwuetapowy bootloader (BIOS)
+  albo przez własny program startowy UEFI (nowsze komputery),
 - chroni pamięć: stronicowanie, osobna przestrzeń adresowa dla każdego programu,
 - wykonuje wiele wątków naraz, z wywłaszczaniem co 20 ms,
 - uruchamia programy użytkownika w pierścieniu 3; błąd programu kończy tylko
@@ -97,8 +99,9 @@ Gotowe obrazy leżą w folderze `obrazy/`:
 
 | Plik | Do czego |
 |---|---|
-| `kairos-0.8-frania.img` | obraz podstawowy (pulpit) |
-| `kairos-0.8-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
+| `kairos-0.9-frania.img` | obraz podstawowy (pulpit) |
+| `kairos-0.9-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
+| `kairos-0.9-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki trzymane w pamięci |
 
 ### W emulatorze (bez ryzyka, na zwykłym Windowsie)
 
@@ -112,11 +115,17 @@ obrazu z repozytorium (`git checkout obrazy/`) albo zbuduj go od nowa.
 
 ### Na prawdziwym komputerze
 
-1. Wgraj `kairos-0.8-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
+1. Wgraj `kairos-0.9-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
    albo balenaEtcher. **Pendrive zostanie w całości nadpisany.**
 2. W ustawieniach BIOS-u komputera testowego włącz start z USB w trybie
    Legacy/CSM (nie czysty UEFI) oraz „USB Legacy Support” dla klawiatury i myszy.
 3. Uruchom komputer z pendrive'a.
+
+Komputer bez trybu Legacy (większość od ok. 2020 r.): wgraj tak samo
+`kairos-0.9-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
+i uruchom z pendrive'a. W tym wariancie pliki systemu są trzymane
+w pamięci, więc zmiany znikają po wyłączeniu. Co jeszcze stoi między tym
+obrazem a działającym laptopem, opisuje `docs/INTERNET.md`.
 
 Przytrzymanie klawisza Shift podczas startu wymusza tryb tekstowy —
 przydatne, gdy ekran po starcie zostaje czarny.
@@ -197,7 +206,7 @@ danych, w ułamku sekundy.
 W emulatorze większy dysk robi się, wydłużając plik obrazu, np. do 2 GB:
 
 ```
-qemu-img resize -f raw obrazy\kairos-0.8-frania.img 2G
+qemu-img resize -f raw obrazy\kairos-0.9-frania.img 2G
 ```
 
 a potem w terminalu KairOS-a: `disk grow`.
@@ -263,6 +272,8 @@ Co trzeba wiedzieć:
 
 ## Dokumenty
 
+- `docs/INTERNET.md` — kroki do Internetu na prawdziwym laptopie (UEFI, USB,
+  sieć przez telefon, Wi-Fi) i ich stan.
 - `docs/FUNKCJE-20.md` — dwadzieścia funkcji wyróżniających system: dziesięć
   zrobionych, dziesięć zaprojektowanych.
 - `docs/PROJEKT-1.0.md` — projekt kolejnych elementów systemu (logowanie,
@@ -339,12 +350,14 @@ archiwum/           migawki źródeł
 
 ## Budowanie
 
-Potrzebne: Rust (stabilny 1.97 ze źródłami biblioteki standardowej), NASM,
-binutils (`objcopy`), Python 3; do testów QEMU.
+Potrzebne: Rust (stabilny 1.100 ze źródłami biblioteki standardowej), NASM,
+binutils (`objcopy`), Python 3; dla obrazu UEFI także mtools; do testów
+QEMU i firmware OVMF.
 
 ```
-python3 tools/build.py            # -> build/kairos.img
+python3 tools/build.py            # -> build/kairos.img i build/kairos-uefi.img
 python3 tools/test.py system test # start w QEMU + polecenia
+python3 tools/test.py --uefi --image build/kairos-uefi.img --mem 256 system
 sh tools/check.sh                 # pełny przegląd
 ```
 

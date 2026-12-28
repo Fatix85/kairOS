@@ -87,6 +87,7 @@ Dźwięk — później.
 | 0.6 | własna kryptografia, TLS 1.3 ze sprawdzaniem certyfikatów, HTTPS, wywołanie sieciowe dla programów, czat z modelem w okienku | gotowe |
 | 0.7 | dźwięk: sterownik Intel HD Audio, odtwarzanie WAV | gotowe |
 | 0.8 | migawki, zamrożenie, przegląd dysku, szyfrowanie plików, sejf na hasła, dziennik połączeń, zatwierdzanie programów | gotowe |
+| 0.9 | start przez UEFI: własny program startowy, czcionka w jądrze, system plików w pamięci | gotowe |
 
 Dalszy plan, przestawiony pod docelowy laptop, jest w `docs/PROJEKT-1.0.md`
 (kolejność wersji) i `docs/SPRZET-UX582ZW.md` (sprzęt).

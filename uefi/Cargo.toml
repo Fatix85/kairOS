@@ -1,0 +1,19 @@
+[package]
+name = "kairos-uefi"
+version = "0.9.0"
+edition = "2021"
+authors = ["Mateusz Fatek"]
+license = "MIT"
+
+[[bin]]
+name = "bootx64"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false

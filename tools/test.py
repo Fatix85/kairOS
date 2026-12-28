@@ -17,6 +17,7 @@ import json
 import os
 import select
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,10 +29,23 @@ PROMPT = b"kairos> "
 
 
 class Machine:
-    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound=""):
+    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound="", uefi=False):
         self.dir = tempfile.mkdtemp(prefix="kairos-test-")
         self.qmp_path = os.path.join(self.dir, "qmp.sock")
-        if usb:
+        if uefi:
+            # UEFI firmware (OVMF) instead of the BIOS, on a 64-bit machine
+            # with a modern chipset; the image sits on a USB stick, as it
+            # would on a real computer.
+            arch = "x86_64"
+            firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+            variables = os.path.join(self.dir, "vars.fd")
+            shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", variables)
+            disk = ["-machine", "q35",
+                    "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
+                    "-drive", f"if=pflash,format=raw,file={variables}",
+                    "-drive", f"if=none,id=stick,format=raw,file={image},snapshot=on",
+                    "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=0"]
+        elif usb:
             disk = ["-drive", f"if=none,id=stick,format=raw,file={image},snapshot=on",
                     "-device", "usb-ehci", "-device", "usb-storage,drive=stick,bootindex=0"]
         else:
@@ -170,6 +184,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=20)
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--usb", action="store_true", help="boot from an emulated USB stick")
+    parser.add_argument("--uefi", action="store_true", help="start through UEFI firmware (uses the -uefi image)")
     parser.add_argument("--sound", default="", help="add a sound card and record what it plays: FILE.wav[,CONTROLLER,CODEC]")
     parser.add_argument("--net", default="", help="network card model: e1000 or rtl8139")
     parser.add_argument("--keys", action="append", default=[],
@@ -178,7 +193,7 @@ def main():
     args = parser.parse_args()
 
     machine = Machine(args.image, args.cpu, args.mem, args.arch, args.usb,
-                      allow_reboot="reboot" in args.commands, net=args.net, sound=args.sound)
+                      allow_reboot="reboot" in args.commands, net=args.net, sound=args.sound, uefi=args.uefi)
     ok = True
     try:
         if not machine.read_until(PROMPT, args.timeout):

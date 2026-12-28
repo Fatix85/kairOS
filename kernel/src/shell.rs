@@ -272,8 +272,13 @@ fn system() {
         (end - image_end) / 1024
     );
 
-    label("Boot drive");
-    kprintln!("{:#04x} (BIOS number)", info.boot_drive);
+    if crate::boot::uefi() {
+        label("Started by");
+        kprintln!("UEFI firmware");
+    } else {
+        label("Boot drive");
+        kprintln!("{:#04x} (BIOS number)", info.boot_drive);
+    }
 
     label("Keys");
     kprintln!("{}", keyboard::layout().name());
@@ -616,6 +621,10 @@ fn disk(args: &str) {
         Ok(usage) => {
             label("File system");
             kprintln!("KFS, {} MB in 4 KB blocks", usage.total_kb / 1024);
+            if fs::in_memory() {
+                label("Kept");
+                kcolor!(AMBER, "in memory only: changes are lost at power-off\n");
+            }
             label("Free");
             kprintln!("{} MB ({} KB)", usage.free_kb / 1024, usage.free_kb);
             if usage.capacity_kb > usage.total_kb {

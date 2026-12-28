@@ -48,7 +48,7 @@ use boot::BootInfo;
 use console::{AMBER, DIM, GREEN, RED};
 use core::panic::PanicInfo;
 
-pub const VERSION: &str = "0.8";
+pub const VERSION: &str = "0.9";
 pub const CODENAME: &str = "Frania";
 
 /// Boot log line: "[ ok ] description".
@@ -105,7 +105,7 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
 
     let valid = magic == boot::BOOT_MAGIC
         && !info_ptr.is_null()
-        && unsafe { core::ptr::read_unaligned(info_ptr) }.magic == boot::INFO_MAGIC;
+        && matches!(unsafe { core::ptr::read_unaligned(info_ptr as *const u32) }, boot::INFO_MAGIC | boot::INFO2_MAGIC);
     if !valid {
         serial::write_str("KairOS: kernel started by an unknown boot loader - halted.\n");
         util::halt_forever();
@@ -118,7 +118,11 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
     status::init();
     banner();
 
-    boot_ok!("Boot loader: drive {:#04x}, kernel image {} KB", info.boot_drive, info.kernel_size / 1024);
+    if boot::uefi() {
+        boot_ok!("Boot loader: UEFI, kernel image {} KB", info.kernel_size / 1024);
+    } else {
+        boot_ok!("Boot loader: drive {:#04x}, kernel image {} KB", info.boot_drive, info.kernel_size / 1024);
+    }
 
     interrupts::init();
     timer::init();
@@ -166,7 +170,11 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
     }
     match fs::mount().and_then(|()| fs::usage()) {
         Ok(usage) => {
-            boot_ok!("Disk: KFS mounted, {} MB free of {} MB", usage.free_kb / 1024, usage.total_kb / 1024);
+            if fs::in_memory() {
+                boot_ok!("Disk: KFS in memory, {} MB free of {} MB; changes are lost at power-off", usage.free_kb / 1024, usage.total_kb / 1024);
+            } else {
+                boot_ok!("Disk: KFS mounted, {} MB free of {} MB", usage.free_kb / 1024, usage.total_kb / 1024);
+            }
             // Saved keyboard layer, if any.
             if let Ok(saved) = fs::read("/etc/keys") {
                 let name = core::str::from_utf8(&saved).unwrap_or("").trim();

@@ -112,7 +112,7 @@ static CON: Racy<Console> = Racy::new(Console {
 impl Console {
     fn init(&mut self, info: &BootInfo) {
         let bpp = info.fb_bpp as usize;
-        if info.fb_addr != 0 && (bpp == 32 || bpp == 24) && info.fb_width >= 320 {
+        if info.fb_addr != 0 && info.fb_addr_high == 0 && (bpp == 32 || bpp == 24) && info.fb_width >= 320 {
             self.mode = Mode::Framebuffer;
             self.fb = info.fb_addr as *mut u8;
             self.pitch = info.fb_pitch as usize;

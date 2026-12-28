@@ -11,6 +11,9 @@ pub const DIRECT_LIMIT: u32 = 0x4000_0000; // 1 GB
 
 const MAX_FRAMES: usize = (DIRECT_LIMIT / FRAME_SIZE) as usize;
 
+/// Map kind of areas the boot loader filled (its data, a file system image).
+pub const KIND_LOADER: u32 = 0x4B;
+
 /// Memory map entry in BIOS format.
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
@@ -29,6 +32,7 @@ impl E820Entry {
             3 => "ACPI reclaimable",
             4 => "ACPI NVS",
             5 => "bad",
+            KIND_LOADER => "boot loader data",
             _ => "unknown",
         }
     }
@@ -82,10 +86,15 @@ pub fn init() {
     let (kernel_start, _, kernel_end) = boot::kernel_range();
 
     for entry in map() {
+        let (base, length) = (entry.base, entry.length);
+        // What the boot loader filled is not free, but must stay readable,
+        // so it counts when working out how much memory to map.
+        if entry.kind == KIND_LOADER && base < DIRECT_LIMIT as u64 {
+            pmm.top = pmm.top.max((base + length).min(DIRECT_LIMIT as u64) as u32);
+        }
         if entry.kind != 1 {
             continue;
         }
-        let (base, length) = (entry.base, entry.length);
         pmm.usable_bytes += length;
         if base >= DIRECT_LIMIT as u64 {
             continue;

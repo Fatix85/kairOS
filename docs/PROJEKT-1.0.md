@@ -113,7 +113,7 @@ Założenie: prosto i szczelnie, bez dziedziczenia historii Uniksa.
 |---|---|
 | 0.7 | dźwięk (Intel HD Audio) — gotowe |
 | 0.8 | migawki, zamrożenie, przegląd dysku, szyfrowanie plików, sejf, dziennik połączeń, zatwierdzanie programów — gotowe (`docs/FUNKCJE-20.md`) |
-| 0.9 | start przez UEFI, kompilacja 64-bitowa jądra, własna czcionka i skalowanie obrazu, system plików w pamięci przy starcie z pendrive'a, NVMe |
+| 0.9 | start przez UEFI, własna czcionka, system plików w pamięci przy starcie z pendrive'a — gotowe; dalej wg `docs/INTERNET.md`: urządzenia powyżej 4 GB, skalowanie obrazu, drugi zegar, NVMe |
 | 0.10 | USB: xHCI, klawiatury i myszy, pendrive jako dysk, sieć przez USB |
 | 0.11 | użytkownicy, ekran logowania, uprawnienia plików, pozwolenia programów, szyfrowanie katalogu domowego |
 | 0.12 | uchwyty plików, pamięć na żądanie, gniazda i dźwięk dla programów; terminal jako program |

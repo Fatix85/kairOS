@@ -105,13 +105,18 @@ fn apply(g: &mut [u8], upper: bool, mark: Mark) {
     }
 }
 
+/// The font used when there is no BIOS to copy one from (UEFI): the same
+/// 256 characters, made by tools/font.py.
+static BUILT_IN: [u8; ROM_GLYPHS * GLYPH_H] = *include_bytes!("font8x16.bin");
+
 pub fn init(rom_font: *const u8) {
-    if rom_font.is_null() {
-        return;
-    }
     let font = FONT.get();
-    unsafe {
-        core::ptr::copy_nonoverlapping(rom_font, font.as_mut_ptr(), ROM_GLYPHS * GLYPH_H);
+    if rom_font.is_null() {
+        font[..ROM_GLYPHS * GLYPH_H].copy_from_slice(&BUILT_IN);
+    } else {
+        unsafe {
+            core::ptr::copy_nonoverlapping(rom_font, font.as_mut_ptr(), ROM_GLYPHS * GLYPH_H);
+        }
     }
     for (i, &(_, base, mark)) in DERIVED.iter().enumerate() {
         let src = base as usize * GLYPH_H;

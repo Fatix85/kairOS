@@ -11,6 +11,13 @@ global_asm!(
 .section .text.boot, "ax"
 .global _start
 _start:
+    jmp 2f
+    // A note for boot loaders that must know how much memory the kernel
+    // occupies once running (the file is shorter): a mark and the end.
+    .balign 4
+    .long 0x444E454B
+    .long __kernel_end
+2:
     cli
     cld
     mov edx, eax
@@ -34,8 +41,13 @@ _start:
 
 pub const BOOT_MAGIC: u32 = 0x534F_524B; // "KROS"
 pub const INFO_MAGIC: u32 = 0x3149_424B; // "KBI1"
+/// The longer form, from the UEFI loader (uefi/src/main.rs).
+pub const INFO2_MAGIC: u32 = 0x3249_424B; // "KBI2"
+/// Length of the short form, which ends before `fb_addr_high`.
+const INFO1_SIZE: usize = 64;
 
-/// Filled in by boot stage 2 (boot/stage2.asm).
+/// Filled in by the boot loader: boot stage 2 (boot/stage2.asm) writes
+/// the fields up to `reserved`, the UEFI loader all of them.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BootInfo {
@@ -55,6 +67,13 @@ pub struct BootInfo {
     pub kernel_size: u32,
     pub vbe_mode: u32,
     pub reserved: u32,
+    /// Upper half of the framebuffer address (non-zero: above 4 GB).
+    pub fb_addr_high: u32,
+    /// A file system image the loader placed in memory, if any.
+    pub ramdisk_addr: u32,
+    pub ramdisk_size: u32,
+    /// 0 = started by the BIOS, 1 = by UEFI.
+    pub firmware: u32,
 }
 
 impl BootInfo {
@@ -76,6 +95,10 @@ impl BootInfo {
             kernel_size: 0,
             vbe_mode: 0,
             reserved: 0,
+            fb_addr_high: 0,
+            ramdisk_addr: 0,
+            ramdisk_size: 0,
+            firmware: 0,
         }
     }
 }
@@ -84,7 +107,17 @@ static INFO: Racy<BootInfo> = Racy::new(BootInfo::empty());
 
 /// Copy BootInfo into kernel memory (the original lives in low memory).
 pub fn save_info(src: *const BootInfo) {
-    *INFO.get() = unsafe { core::ptr::read_unaligned(src) };
+    let info = INFO.get();
+    let length = match unsafe { core::ptr::read_unaligned(src as *const u32) } {
+        INFO2_MAGIC => core::mem::size_of::<BootInfo>(),
+        _ => INFO1_SIZE,
+    };
+    unsafe { core::ptr::copy_nonoverlapping(src as *const u8, info as *mut BootInfo as *mut u8, length) };
+}
+
+/// Was the computer started through UEFI (no BIOS services, no VGA text)?
+pub fn uefi() -> bool {
+    info().firmware == 1
 }
 
 pub fn info() -> &'static BootInfo {

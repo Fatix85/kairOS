@@ -9,7 +9,7 @@ konkretnego egzemplarza — tworzy ją `sprawdz-sprzet.bat` (plik `sprzet.txt`).
 
 | Element | Co to jest | Czego potrzebuje KairOS | Da się sprawdzić w emulatorze | Stan |
 |---|---|---|---|---|
-| Start | UEFI, bez trybu Legacy/CSM (12. generacja Intela) | program startowy UEFI (64-bitowy), obraz ekranu z GOP zamiast VBE, mapa pamięci z UEFI, własna czcionka w obrazie | tak (OVMF) | brak — **bez tego system na tym laptopie w ogóle nie wystartuje** |
+| Start | UEFI, bez trybu Legacy/CSM (12. generacja Intela) | program startowy UEFI (64-bitowy), obraz ekranu z GOP zamiast VBE, mapa pamięci z UEFI, własna czcionka w obrazie | tak (OVMF) | jest od 0.9, sprawdzone w emulatorze; na laptopie jeszcze nie |
 | Procesor | Core i9-12900H, 14 rdzeni | działa w trybie 32-bitowym na jednym rdzeniu; reszta rdzeni wymaga APIC/SMP | tak | jeden rdzeń: jest |
 | Pamięć | 32 GB | jądro używa dziś do 1 GB | tak | częściowo |
 | Dysk | Micron 3400, NVMe, 953 GB | sterownik NVMe; start z pendrive'a, żeby nie dotykać Windowsa | tak | brak |
@@ -54,7 +54,14 @@ jądro 32-bitowe widzi ułamek. Wniosek: dla tej maszyny potrzebna jest
 kompilacja 64-bitowa jądra, obok dotychczasowej 32-bitowej dla starych
 komputerów. Większość kodu jest wspólna; osobne są: wejście z programu
 startowego, obsługa przerwań, przełączanie wątków, stronicowanie
-i wywołania systemowe. To część etapu 0.8.
+i wywołania systemowe.
+
+Zmiana planu (2026-12-28): na początek krótsza droga. Program startowy
+UEFI (wersja 0.9) przełącza procesor z powrotem w tryb 32-bitowy i uruchamia
+dotychczasowe jądro, a urządzenia powyżej 4 GB ma udostępnić rozszerzone
+stronicowanie (PAE) — to dużo mniej przeróbek niż pełne jądro 64-bitowe,
+a do Internetu i czatu wystarcza. Jądro 64-bitowe zostaje na później
+(więcej niż 1 GB pamięci, wiele rdzeni).
 
 ## Kolejność prac dla tej maszyny
 

@@ -953,7 +953,8 @@ fn with_fs<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
 /// Look for a disk holding a KairOS file system and mount it.
 pub fn mount() -> Result<()> {
     LOCK.with(|| {
-        for drive in ata::probe() {
+        // Real disks first; the image in memory (if the loader left one) last.
+        for drive in ata::probe().into_iter().chain(ata::memory_drive(FS_LBA)) {
             if drive.sectors <= FS_LBA {
                 continue;
             }
@@ -1278,4 +1279,9 @@ pub fn scrub() -> Result<Scrub> {
         seen.release();
         Ok(report)
     })
+}
+
+/// Is the mounted file system an image in memory rather than a disk?
+pub fn in_memory() -> bool {
+    FS.get().as_ref().is_some_and(|fs| fs.drive.in_memory())
 }

@@ -532,3 +532,57 @@ Autotest jądra: 25/25.
   częścią jądra i działa bez ograniczeń).
 - Zapieczętowanie nie zamazuje oryginału; PBKDF2 na starym procesorze
   potrwa wyraźnie dłużej niż w emulatorze (nie mierzone).
+
+
+## 0.9 — start przez UEFI (2026-12-28)
+
+Cel: pierwszy krok z `docs/INTERNET.md` — system ma startować na komputerach
+bez BIOS-u, takich jak docelowy laptop.
+
+### Zrobione
+
+- **Program startowy UEFI** (`uefi/`, Rust, bez bibliotek; ok. 7 KB):
+  struktury firmware'u opisane ręcznie przez ich przesunięcia; odczyt
+  `\KAIROS\KERNEL.BIN` i `\KAIROS\SYSTEM.KFS` z partycji FAT; wybór trybu
+  obrazu GOP (największy do 1920×1200, inaczej bieżący); mapa pamięci
+  przeliczona na format znany jądru; przejęcie komputera
+  (ExitBootServices); kopia jądra pod 1 MB; zejście z trybu 64-bitowego
+  do 32-bitowego chronionego przez małą trampolinę umieszczoną w osobnej
+  stronie poniżej 4 GB; skok do jądra.
+- **Rozmiar jądra w pamięci** zapisany na początku pliku jądra (znacznik
+  „KEND”): program startowy sprawdza, czy firmware nie trzyma niczego tam,
+  gdzie jądro ma stanąć, i odmawia startu z komunikatem, jeśli trzyma.
+- **Struktura startowa „KBI2”:** górna połowa adresu obrazu, położenie
+  obrazu systemu plików w pamięci, rodzaj firmware'u. Stary program
+  startowy (BIOS) i jego krótsza struktura działają bez zmian.
+- **Czcionka wbudowana** 8×16 (256 znaków strony kodowej 437) z
+  `tools/font.py`; używana, gdy nie ma czcionki BIOS-u.
+- **Dysk w pamięci:** sterownik dysku obsługuje obraz pozostawiony przez
+  program startowy; KFS montuje go, gdy nie znajdzie prawdziwego dysku.
+- Nowy rodzaj obszaru w mapie pamięci: dane programu startowego (nie do
+  rozdania, ale mapowane).
+- `tools/build.py` buduje `kairos-uefi.img` (tablica partycji z partycją
+  EFI, FAT); `tools/test.py --uefi` uruchamia go pod OVMF na płycie q35.
+- Przejście na kompilator Rust 1.100 (zmiana nazwy jednego pola w opisie
+  celu kompilacji).
+
+### Sprawdzone w QEMU 8.2 z firmware'em OVMF
+
+Start z emulowanego pendrive'a przez kontroler xHCI firmware'u, procesor
+64-bitowy: pulpit 1920×1200, autotest jądra 25/25, karta sieciowa i ping,
+edycja i zapis w Notes, migawka plików w pamięci, start z 4 GB pamięci.
+`tools/check.sh`: 79 scenariuszy (73 dotychczasowe i 6 przez UEFI).
+
+Na prawdziwym komputerze z UEFI obraz nie był uruchamiany.
+
+### Znane ograniczenia
+
+- Pliki w pamięci: po wyłączeniu wszystko wraca do stanu z obrazu.
+- Obraz ekranu powyżej 4 GB albo większy niż 1920×1200 nie zostanie
+  pokazany; urządzenia z rejestrami powyżej 4 GB są niedostępne.
+- Brak trybu tekstowego pod UEFI: bez obrazu z GOP zostaje tylko port
+  szeregowy.
+- Zegar systemowy nadal na układzie PIT, klawiatura nadal tylko PS/2.
+- Program startowy nie jest podpisany: Secure Boot musi być wyłączony.
+- Czcionka wbudowana jest zgrubna (rasteryzacja czcionki wektorowej);
+  ramki z linii nie zawsze się stykają.

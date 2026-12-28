@@ -5,7 +5,7 @@ rem Dzwiek idzie przez glosniki Windowsa. Gdyby emulator nie chcial wystartowac
 rem z powodu "audiodev", usun z ostatniej linii fragment od -audiodev do audiodev=snd.
 rem Zmiany na dysku systemu (pliki, ustawienia) zapisuja sie w pliku obrazu.
 setlocal
-set IMG=%~dp0obrazy\kairos-0.8-frania.img
+set IMG=%~dp0obrazy\kairos-0.9-frania.img
 set QEMU=qemu-system-i386.exe
 where %QEMU% >nul 2>nul
 if errorlevel 1 set QEMU="%ProgramFiles%\qemu\qemu-system-i386.exe"

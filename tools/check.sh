@@ -153,3 +153,13 @@ sleep 1
 expect "net off: nothing leaves"                "the network is switched off" --net e1000 "~3" "net off" "fetch http://10.0.2.2:8099/check.sh"
 expect "net log: lists what was requested"      "shell         http://10.0.2.2:8099" --net e1000 "~3" "fetch http://10.0.2.2:8099/check.sh /home/c" "net log"
 kill $web
+
+# Start through UEFI firmware (OVMF) instead of the BIOS: 64-bit processor,
+# modern chipset, image on a USB stick, files kept in memory.
+uefi() { name="$1"; want="$2"; shift 2; expect "$name" "$want" --uefi --image build/kairos-uefi.img --mem 256 --timeout 120 "$@"; }
+uefi "UEFI: starts, self-test passes"         "Result: 25/25" test
+uefi "UEFI: files from the image in memory"   "spin.kxp" "ls /bin"
+uefi "UEFI: snapshot of the in-memory files"  "one" "write /home/a one" "snapshot" "write /home/a two" "cat /.snapshots/1/home/a"
+uefi "UEFI: network card and ping"            "1 of 1 answered" --net e1000 "~3" "ping 10.0.2.2 1"
+uefi "UEFI: edit and save in Notes"           "abc" "!f1 down down ret" "~1.5" "!a b c ret" "!f5" "~0.8" "cat /home/notes.txt"
+uefi "UEFI: with 4 GB of memory"              "Result: 25/25" --mem 4096 test

@@ -28,6 +28,9 @@ pub struct Drive {
     control: u16,
     slave: bool,
     pub sectors: u32,
+    /// For a drive that is really an image in memory: where the image
+    /// is, and which sector number its first byte stands for.
+    memory: Option<(u32, u32)>,
 }
 
 impl Drive {
@@ -79,6 +82,14 @@ impl Drive {
     /// 512 bytes, at most 255 sectors.
     pub fn read(&self, lba: u32, buffer: &mut [u8]) -> bool {
         let count = buffer.len() / SECTOR;
+        if let Some((address, first)) = self.memory {
+            if lba < first || lba + count as u32 > self.sectors {
+                return false;
+            }
+            let source = (address as usize + (lba - first) as usize * SECTOR) as *const u8;
+            unsafe { core::ptr::copy_nonoverlapping(source, buffer.as_mut_ptr(), count * SECTOR) };
+            return true;
+        }
         if count == 0 || count > 255 || lba + count as u32 > self.sectors {
             return false;
         }
@@ -107,6 +118,14 @@ impl Drive {
     /// them to the platter.
     pub fn write(&self, lba: u32, data: &[u8]) -> bool {
         let count = data.len() / SECTOR;
+        if let Some((address, first)) = self.memory {
+            if lba < first || lba + count as u32 > self.sectors {
+                return false;
+            }
+            let target = (address as usize + (lba - first) as usize * SECTOR) as *mut u8;
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), target, count * SECTOR) };
+            return true;
+        }
         if count == 0 || count > 255 || lba + count as u32 > self.sectors {
             return false;
         }
@@ -140,7 +159,7 @@ impl Drive {
 }
 
 fn identify(io: u16, control: u16, slave: bool) -> Option<Drive> {
-    let mut drive = Drive { io, control, slave, sectors: 0 };
+    let mut drive = Drive { io, control, slave, sectors: 0, memory: None };
     // Nothing connected: the bus floats high.
     if inb(io + 7) == 0xFF {
         return None;
@@ -166,6 +185,32 @@ fn identify(io: u16, control: u16, slave: bool) -> Option<Drive> {
     }
     drive.sectors = words[60] as u32 | (words[61] as u32) << 16;
     (drive.sectors != 0).then_some(drive)
+}
+
+impl Drive {
+    pub fn in_memory(&self) -> bool {
+        self.memory.is_some()
+    }
+}
+
+/// The file system image the boot loader left in memory, as a drive. Its
+/// first byte stands for sector `first`, where a real disk would have it.
+pub fn memory_drive(first: u32) -> Option<Drive> {
+    let info = crate::boot::info();
+    if info.ramdisk_addr == 0 || info.ramdisk_size < SECTOR as u32 {
+        return None;
+    }
+    let end = info.ramdisk_addr as u64 + info.ramdisk_size as u64;
+    if end > crate::memory::DIRECT_LIMIT as u64 {
+        return None; // beyond what the kernel maps
+    }
+    Some(Drive {
+        io: 0,
+        control: 0,
+        slave: false,
+        sectors: first + info.ramdisk_size / SECTOR as u32,
+        memory: Some((info.ramdisk_addr, first)),
+    })
 }
 
 /// Find every ATA disk on the two legacy channels.
