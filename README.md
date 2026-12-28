@@ -3,7 +3,7 @@
 Własny system operacyjny na komputery PC (x86), pisany od zera: własny
 bootloader, własne jądro, żadnego kodu z Linuksa, BSD ani Windowsa.
 
-Bieżąca wersja: **0.9 „Frania”** (2026-12-28).
+Bieżąca wersja: **0.10 „Frania”** (2026-12-28).
 
 Autor: **Mateusz Fatek**. Licencja: MIT (plik `LICENSE`).
 
@@ -18,8 +18,8 @@ w kodzie. Po polsku jest tylko ta dokumentacja.
 > file system, KFS: copy-on-write, a checksum on every block, instant
 > snapshots. No code from Linux, BSD or Windows, and no third-party
 > libraries. Low-level by design: Rust without the standard library plus
-> a little assembly, talking to the hardware directly. Small: about 19,000
-> lines; the kernel with its fourteen built-in programs is about 370 KB and
+> a little assembly, talking to the hardware directly. Small: about 23,000
+> lines; the kernel with its fourteen built-in programs is about 420 KB and
 > runs in 8 MB of memory. Nothing runs in the background, nothing is sent
 > anywhere unasked. Everything inside the system is in English; the
 > documentation below is in Polish. So far it has been run only in the QEMU
@@ -51,8 +51,8 @@ startowego: nie dystrybucja Linuksa, nie nakładka na cudzy system i nie klon
   reklam ani aktualizacji, o które nikt nie prosił. Po starcie działa to,
   co widać w poleceniu `threads` — kilka wątków. Do sieci system nie wysyła
   niczego sam z siebie, a każde żądanie programu trafia do dziennika (`net log`).
-- **Mały.** Około 19 tysięcy wierszy kodu. Jądro razem z czternastoma
-  wbudowanymi programami to ok. 370 KB; cały obraz dysku ma 16 MB, z czego
+- **Mały.** Około 23 tysięcy wierszy kodu. Jądro razem z czternastoma
+  wbudowanymi programami to ok. 420 KB; cały obraz dysku ma 16 MB, z czego
   większość jest pusta. Wystarcza mu procesor klasy Pentium i 8 MB pamięci.
 - **Prywatny z założenia.** Sumy kontrolne danych, szyfrowanie plików,
   sejf na hasła, wyłącznik sieci i uruchamianie tylko zatwierdzonych
@@ -63,7 +63,7 @@ w emulatorze QEMU, nie uruchomi programów z Windowsa ani Linuksa, nie ma
 przeglądarki ani Wi-Fi. Jego szybkości na prawdziwym sprzęcie nikt jeszcze
 nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 
-## Co potrafi wersja 0.9
+## Co potrafi wersja 0.10
 
 - startuje z dysku lub pendrive'a przez własny dwuetapowy bootloader (BIOS)
   albo przez własny program startowy UEFI (nowsze komputery),
@@ -76,7 +76,11 @@ nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 - ma własny system plików na dysku: pliki przetrwają restart, a każdy odczyt
   jest sprawdzany sumą kontrolną,
 - ma sieć: własny stos TCP/IP, adres z DHCP, nazwy przez DNS, pobieranie
-  i wysyłanie plików po HTTP (karty Intel e1000 i Realtek RTL8139),
+  i wysyłanie plików po HTTP (karty Intel e1000 i Realtek RTL8139,
+  przejściówki USB i telefony udostępniające Internet po kablu),
+- obsługuje USB (xHCI): klawiatury, myszy, huby, pendrive'y i sieć,
+  z podłączaniem w trakcie pracy,
+- wyświetla obraz do 3840×2400 i powiększa go na gęstych ekranach,
 - ma połączenia szyfrowane: własny TLS 1.3 z własną kryptografią i ze
   sprawdzaniem certyfikatu serwera (`https://`),
 - pilnuje danych: migawki całego dysku, zamrożenie sesji, przegląd dysku,
@@ -90,7 +94,7 @@ nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
 - ma terminal z powłoką (`help` pokazuje polecenia) i monitor systemu,
 - przy awarii jądra pokazuje czytelny ekran, także po przepełnieniu stosu.
 
-Jądro razem z programami to ok. 370 KB. Wymagania: procesor klasy Pentium
+Jądro razem z programami to ok. 420 KB. Wymagania: procesor klasy Pentium
 lub nowszy, 8 MB RAM (wygodnie od 32 MB).
 
 ## Uruchamianie
@@ -99,9 +103,9 @@ Gotowe obrazy leżą w folderze `obrazy/`:
 
 | Plik | Do czego |
 |---|---|
-| `kairos-0.9-frania.img` | obraz podstawowy (pulpit) |
-| `kairos-0.9-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
-| `kairos-0.9-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki trzymane w pamięci |
+| `kairos-0.10-frania.img` | obraz podstawowy (pulpit) |
+| `kairos-0.10-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
+| `kairos-0.10-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki na drugiej partycji pendrive'a |
 
 ### W emulatorze (bez ryzyka, na zwykłym Windowsie)
 
@@ -115,25 +119,24 @@ obrazu z repozytorium (`git checkout obrazy/`) albo zbuduj go od nowa.
 
 ### Na prawdziwym komputerze
 
-1. Wgraj `kairos-0.9-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
+1. Wgraj `kairos-0.10-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
    albo balenaEtcher. **Pendrive zostanie w całości nadpisany.**
 2. W ustawieniach BIOS-u komputera testowego włącz start z USB w trybie
    Legacy/CSM (nie czysty UEFI) oraz „USB Legacy Support” dla klawiatury i myszy.
 3. Uruchom komputer z pendrive'a.
 
 Komputer bez trybu Legacy (większość od ok. 2020 r.): wgraj tak samo
-`kairos-0.9-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
-i uruchom z pendrive'a. W tym wariancie pliki systemu są trzymane
-w pamięci, więc zmiany znikają po wyłączeniu. Co jeszcze stoi między tym
-obrazem a działającym laptopem, opisuje `docs/INTERNET.md`.
+`kairos-0.10-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
+i uruchom z pendrive'a. Dokładna instrukcja, z tabelą „co widać — co to
+znaczy”: `docs/PROBA-NA-LAPTOPIE.md`.
 
 Przytrzymanie klawisza Shift podczas startu wymusza tryb tekstowy —
 przydatne, gdy ekran po starcie zostaje czarny.
 
 KairOS zapisuje wyłącznie we własnym systemie plików, i tylko wtedy, gdy
-znajdzie go na dysku IDE. Innych dysków komputera nie dotyka. Po starcie
-z pendrive'a system plików jest niedostępny (brak sterownika USB), więc
-działają programy wbudowane, ale nic się nie zapisuje.
+znajdzie go na dysku IDE albo na pendrivie (kontroler xHCI). Innych dysków
+nie dotyka. Gdy pendrive'a nie dosięga, pracuje na kopii plików w pamięci
+(start przez UEFI) albo z samymi programami wbudowanymi (start przez BIOS).
 
 ## Obsługa pulpitu
 
@@ -191,6 +194,7 @@ Legenda klawiszy jest zawsze widoczna na dole ekranu.
 | `post <url> <plik>` | wysłanie pliku po HTTP |
 | `sound`, `volume <0-100>` | karta dźwiękowa i jej wyjścia; głośność (domyślnie 30%) |
 | `beep [Hz] [ms]`, `play <plik.wav>` | ton próbny; odtworzenie pliku WAV (16 bitów, 44,1 lub 48 kHz) |
+| `usb` | urządzenia USB; `usb net rndis`, `ncm`, `ecm`, `auto`: jak rozmawiać z telefonem lub przejściówką |
 | `pci` | lista urządzeń na magistrali PCI (przyda się przy doborze laptopa) |
 | `keys pl` | polskie litery pod prawym Altem (`keys us` wraca do domyślnego) |
 | `test` | autotest jądra |
@@ -206,7 +210,7 @@ danych, w ułamku sekundy.
 W emulatorze większy dysk robi się, wydłużając plik obrazu, np. do 2 GB:
 
 ```
-qemu-img resize -f raw obrazy\kairos-0.9-frania.img 2G
+qemu-img resize -f raw obrazy\kairos-0.10-frania.img 2G
 ```
 
 a potem w terminalu KairOS-a: `disk grow`.
@@ -219,7 +223,9 @@ i wypuszcza go do Internetu przez Windowsa. Po kilku sekundach od startu
 stronę — to będzie pierwsze spotkanie tego kodu z prawdziwym serwerem.
 
 Na prawdziwym komputerze potrzebna jest karta przewodowa Intel z rodziny
-8254x (e1000) albo Realtek RTL8139 i kabel do routera. Wi-Fi nie ma.
+8254x (e1000) albo Realtek RTL8139 i kabel do routera, przejściówka
+Ethernet na USB, albo telefon z Androidem na kablu z włączonym
+udostępnianiem Internetu przez USB. Wi-Fi nie ma.
 
 ### Połączenia szyfrowane
 
@@ -261,6 +267,8 @@ modelu). W oknie: Enter wysyła, strzałki w górę i w dół przewijają rozmow
 
 Co trzeba wiedzieć:
 
+- Klucz zapisany w systemie trafia do pliku obrazu (lub na pendrive).
+  Takiego obrazu nie wolno nikomu dawać ani wysyłać do repozytorium.
 - Klucz leży w pliku otwartym tekstem i każdy program w systemie może go
   przeczytać (uprawnień do plików jeszcze nie ma).
 - Odpowiedź pojawia się w całości, nie słowo po słowie; w czasie czekania
@@ -274,6 +282,7 @@ Co trzeba wiedzieć:
 
 - `docs/INTERNET.md` — kroki do Internetu na prawdziwym laptopie (UEFI, USB,
   sieć przez telefon, Wi-Fi) i ich stan.
+- `docs/PROBA-NA-LAPTOPIE.md` — pierwsza próba na komputerze z UEFI.
 - `docs/FUNKCJE-20.md` — dwadzieścia funkcji wyróżniających system: dziesięć
   zrobionych, dziesięć zaprojektowanych.
 - `docs/PROJEKT-1.0.md` — projekt kolejnych elementów systemu (logowanie,
@@ -285,20 +294,21 @@ Co trzeba wiedzieć:
 
 ## Znane ograniczenia
 
-- Tylko start przez BIOS lub UEFI z włączonym CSM. Komputery wyłącznie z UEFI
-  (większość po ok. 2020 r.) wymagają osobnego programu startowego — w planie.
+- Przy starcie przez UEFI trzeba wyłączyć Secure Boot (brak podpisu).
 - BIOS musi obsługiwać odczyt LBA i mapę pamięci E820 (praktycznie każdy po 1998 r.).
 - Jądro używa najwyżej 1 GB pamięci.
-- Klawiatura i mysz USB działają tylko przez emulację PS/2 w BIOS-ie.
-- Dysk tylko przez kontroler IDE; bez SATA/AHCI i bez pendrive'ów.
+- USB tylko przez kontroler xHCI (komputery od ok. 2012 r.); na starszych
+  klawiatura i mysz USB działają przez emulację PS/2 w BIOS-ie.
+- Dyski: kontroler IDE i pamięci USB; bez SATA/AHCI i NVMe.
+- iPhone nie udostępni Internetu (własny protokół Apple).
 - Każdy program widzi wszystkie pliki (uprawnień jeszcze nie ma).
 - Obraz ma 16 MB, z czego 14 MB na pliki; na większym dysku `disk grow`
-  rozciąga system plików na całość (patrz niżej).
+  rozciąga system plików na całość (patrz wyżej).
 - Jedno okno na program, bez zmiany rozmiaru.
 - Dźwięk: tylko odtwarzanie, jedno źródło naraz, bez nagrywania. Sterownik
   nie zna poszczególnych kodeków; na laptopach głośniki wbudowane mogą
   milczeć, dopóki nie dojdzie obsługa konkretnego modelu.
-- Sieć: tylko dwie rodziny kart przewodowych, bez Wi-Fi, tylko IPv4. TCP
+- Sieć: dwie rodziny kart przewodowych i sieć po USB, bez Wi-Fi, tylko IPv4. TCP
   działa jako klient; nie przyjmuje połączeń.
 - TLS: tylko wersja 1.3 i tylko szyfr ChaCha20-Poly1305 (bez AES-GCM), bez
   sprawdzania odwołań certyfikatów. Sprawdzony wyłącznie z serwerem testowym
@@ -329,12 +339,15 @@ kernel/src/         jądro (Rust, bez biblioteki standardowej)
   gfx.rs              bufor pozaekranowy, rysowanie, kursor myszy
   wm.rs               pulpit i menedżer okien
   uwin.rs             okna programów użytkownika
-  ata.rs              dyski IDE
+  ata.rs              dyski IDE; obraz w pamięci i miejsca na pendrive'ach
+  apic.rs             zegar i przerwania na nowszych komputerach
+  usb/                kontroler xHCI, klawiatury, myszy, sieć, pendrive'y
   fs.rs               system plików KFS
   power.rs            restart
   keyboard.rs, mouse.rs, serial.rs, timer.rs, rtc.rs, cpu.rs, input.rs
   status.rs           pasek stanu (tryb bez pulpitu)
   shell.rs            powłoka
+uefi/               program startowy dla komputerów z UEFI
 user/               programy użytkownika i ich biblioteka (pierścień 3)
   src/lib.rs          wywołania systemowe, start programu
   src/gui.rs          okna, rysowanie, zdarzenia
@@ -342,7 +355,8 @@ user/               programy użytkownika i ich biblioteka (pierścień 3)
   src/bin/            programy: tekstowe i okienkowe
 tools/build.py      buduje obraz dysku razem z systemem plików
 tools/test.py       uruchamia obraz w QEMU: polecenia, klawiatura, mysz, zrzuty
-tools/check.sh      pełny przegląd na 25 scenariuszach
+tools/check.sh      pełny przegląd (ponad 100 scenariuszy)
+tools/telephone.py  udawany telefon udostępniający Internet, do testów
 docs/               założenia, dziennik prac, zrzuty ekranu
 obrazy/             gotowe obrazy do uruchomienia
 archiwum/           migawki źródeł

@@ -88,6 +88,7 @@ Dźwięk — później.
 | 0.7 | dźwięk: sterownik Intel HD Audio, odtwarzanie WAV | gotowe |
 | 0.8 | migawki, zamrożenie, przegląd dysku, szyfrowanie plików, sejf na hasła, dziennik połączeń, zatwierdzanie programów | gotowe |
 | 0.9 | start przez UEFI: własny program startowy, czcionka w jądrze, system plików w pamięci | gotowe |
+| 0.10 | PAE, obraz 4K, zegar w procesorze; USB: klawiatury, myszy, huby, pendrive'y, sieć przez telefon | gotowe |
 
 Dalszy plan, przestawiony pod docelowy laptop, jest w `docs/PROJEKT-1.0.md`
 (kolejność wersji) i `docs/SPRZET-UX582ZW.md` (sprzęt).

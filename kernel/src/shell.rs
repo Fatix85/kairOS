@@ -638,9 +638,11 @@ fn disk(args: &str) {
         Ok(usage) => {
             label("File system");
             kprintln!("KFS, {} MB in 4 KB blocks", usage.total_kb / 1024);
+            label("Kept");
             if fs::in_memory() {
-                label("Kept");
-                kcolor!(AMBER, "in memory only: changes are lost at power-off\n");
+                kcolor!(AMBER, "{}\n", fs::place());
+            } else {
+                kprintln!("{}", fs::place());
             }
             label("Free");
             kprintln!("{} MB ({} KB)", usage.free_kb / 1024, usage.free_kb);

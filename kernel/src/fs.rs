@@ -953,8 +953,11 @@ fn with_fs<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
 /// Look for a disk holding a KairOS file system and mount it.
 pub fn mount() -> Result<()> {
     LOCK.with(|| {
-        // Real disks first; the image in memory (if the loader left one) last.
-        for drive in ata::probe().into_iter().chain(ata::memory_drive(FS_LBA)) {
+        // The image in memory (if the loader left one) comes last. Started
+        // by UEFI, the system came from a stick, so sticks go first then.
+        let (disks, sticks) = (ata::probe(), ata::usb_drives(FS_LBA));
+        let (first, second) = if crate::boot::uefi() { (sticks, disks) } else { (disks, sticks) };
+        for drive in first.into_iter().chain(second).chain(ata::memory_drive(FS_LBA)) {
             if drive.sectors <= FS_LBA {
                 continue;
             }
@@ -1282,6 +1285,26 @@ pub fn scrub() -> Result<Scrub> {
 }
 
 /// Is the mounted file system an image in memory rather than a disk?
+/// A stick was plugged in. If the one with the files had been pulled out,
+/// or there were no files at all, look for them again.
+pub fn on_new_storage() {
+    let waiting = LOCK.with(|| FS.get().as_ref().is_none_or(|fs| fs.drive.gone()));
+    if waiting {
+        let _ = mount();
+    }
+}
+
+/// Where the files are, in a few words.
+pub fn place() -> &'static str {
+    match FS.get() {
+        Some(fs) if fs.drive.gone() => "on a USB stick that has been pulled out",
+        Some(fs) if fs.drive.on_usb() => "on a USB stick",
+        Some(fs) if fs.drive.in_memory() => "in memory only: changes are lost at power-off",
+        Some(_) => "on the hard disk",
+        None => "nowhere",
+    }
+}
+
 pub fn in_memory() -> bool {
     FS.get().as_ref().is_some_and(|fs| fs.drive.in_memory())
 }

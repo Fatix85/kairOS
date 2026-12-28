@@ -307,7 +307,7 @@ fn write64(address: u32, value: u64) {
 }
 
 /// Wait for a condition, up to `ms` milliseconds.
-fn wait(ms: u32, mut condition: impl FnMut() -> bool) -> bool {
+pub fn wait(ms: u32, mut condition: impl FnMut() -> bool) -> bool {
     let start = timer::ticks();
     let limit = timer::ms_to_ticks(ms) + 1;
     loop {
@@ -520,7 +520,6 @@ impl Controller {
         fence(Ordering::SeqCst);
         write(self.doorbells, 0);
         let mut result = None;
-        let number = self.number;
         wait(2000, || {
             super::pump_into(self);
             result = self.command_done.filter(|done| done.0 == record);
@@ -530,7 +529,6 @@ impl Controller {
             Some((_, SUCCESS, slot)) => Ok(slot),
             Some((_, code, _)) => Err(Error::Failed(code)),
             None => {
-                let _ = number;
                 self.dead = true;
                 Err(Error::Timeout)
             }

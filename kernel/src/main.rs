@@ -50,7 +50,7 @@ use boot::BootInfo;
 use console::{AMBER, DIM, GREEN, RED};
 use core::panic::PanicInfo;
 
-pub const VERSION: &str = "0.9";
+pub const VERSION: &str = "0.10";
 pub const CODENAME: &str = "Frania";
 
 /// Boot log line: "[ ok ] description".
@@ -180,25 +180,6 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
         serial::enable_rx_interrupt();
         boot_ok!("Serial port COM1: 115200 baud");
     }
-    match fs::mount().and_then(|()| fs::usage()) {
-        Ok(usage) => {
-            if fs::in_memory() {
-                boot_ok!("Disk: KFS in memory, {} MB free of {} MB; changes are lost at power-off", usage.free_kb / 1024, usage.total_kb / 1024);
-            } else {
-                boot_ok!("Disk: KFS mounted, {} MB free of {} MB", usage.free_kb / 1024, usage.total_kb / 1024);
-            }
-            // Saved keyboard layer, if any.
-            if let Ok(saved) = fs::read("/etc/keys") {
-                let name = core::str::from_utf8(&saved).unwrap_or("").trim();
-                if let Some(layout) = keyboard::Layout::ALL.into_iter().find(|l| l.name() == name) {
-                    keyboard::set_layout(layout);
-                }
-            }
-        }
-        Err(fs::Error::NoDisk) => boot_warn!("Disk: none found; files are unavailable, built-in programs work"),
-        Err(error) => boot_warn!("Disk: {}", error.text()),
-    }
-    crypto::random::init();
     match net::init() {
         Some(card) => {
             let m = net::mac();
@@ -218,6 +199,25 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
         Some(_) => {}
         None => boot_warn!("Network: no supported card found (a telephone sharing its connection over USB works too)"),
     }
+    match fs::mount().and_then(|()| fs::usage()) {
+        Ok(usage) => {
+            if fs::in_memory() {
+                boot_ok!("Disk: KFS in memory, {} MB free of {} MB; changes are lost at power-off", usage.free_kb / 1024, usage.total_kb / 1024);
+            } else {
+                boot_ok!("Disk: KFS {}, {} MB free of {} MB", fs::place(), usage.free_kb / 1024, usage.total_kb / 1024);
+            }
+            // Saved keyboard layer, if any.
+            if let Ok(saved) = fs::read("/etc/keys") {
+                let name = core::str::from_utf8(&saved).unwrap_or("").trim();
+                if let Some(layout) = keyboard::Layout::ALL.into_iter().find(|l| l.name() == name) {
+                    keyboard::set_layout(layout);
+                }
+            }
+        }
+        Err(fs::Error::NoDisk) => boot_warn!("Disk: none found; files are unavailable, built-in programs work"),
+        Err(error) => boot_warn!("Disk: {}", error.text()),
+    }
+    crypto::random::init();
     match audio::init() {
         Ok(card) => {
             let outputs = audio::status().map_or(0, |s| s.outputs.len());

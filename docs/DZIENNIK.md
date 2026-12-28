@@ -586,3 +586,51 @@ Na prawdziwym komputerze z UEFI obraz nie był uruchamiany.
 - Program startowy nie jest podpisany: Secure Boot musi być wyłączony.
 - Czcionka wbudowana jest zgrubna (rasteryzacja czcionki wektorowej);
   ramki z linii nie zawsze się stykają.
+
+
+## 0.10 — USB i nowszy sprzęt (2026-12-28)
+
+Cel: kroki 2, 3, 4 i 6 z `docs/INTERNET.md`, czyli wszystko, co da się
+przygotować przed pierwszą próbą na laptopie.
+
+### Zrobione
+
+- **Stronicowanie w dwóch formatach** (klasyczny i PAE), jeden kod; okno
+  obrazu 64 MB; zapis do pamięci obrazu z łączeniem (PAT).
+- **Konsola i pulpit na gęstych ekranach:** powiększenie całkowite; ekran
+  powyżej 4 GB pojawia się po włączeniu stronicowania, z tym, co wypisano
+  wcześniej.
+- **`apic.rs`:** sprawdzenie, czy zegar tyka, i trzy drogi ratunku.
+- **Program startowy UEFI:** tryby do 3840×2400, tylko o proporcjach
+  prawdziwego ekranu; trampolina w pamięci na kod; wyłączenie CET i PCID
+  przed zejściem z trybu 64-bitowego.
+- **`usb/`:** xHCI (pierścienie, konteksty, sloty, naprawa po odmowie),
+  wyliczanie urządzeń, huby (także z tłumaczeniem prędkości), HID, sieć
+  (RNDIS, ECM, NCM), pamięci masowe (SCSI w transporcie „bulk-only”).
+- **Sieć:** karta może pojawić się i zniknąć w trakcie pracy.
+- **Pliki na pendrivie:** partycja typu 4B; przed zapisem nagłówka systemu
+  plików i po nim pendrive dostaje polecenie opróżnienia bufora.
+- **Linie przerwań** mogą mieć po kilku właścicieli.
+- **`tools/telephone.py`:** udawany telefon (protokół usbredir).
+
+### Błędy znalezione po drodze
+
+- NCM: odczyt dwóch pól parametrów z niewłaściwego miejsca. Autotest na
+  własnych danych tego nie widział; wykrył to dopiero udawany telefon.
+- Czekanie na wynik transferu w polu struktury trzymanej na wyłączność:
+  kompilator słusznie założył, że nikt go nie zmieni. Wyniki są teraz poza
+  strukturą, a kontroler jest przekazywany jawnie.
+- Jedna wartość początkowa różna od zera przeniosła 40 KB siatki konsoli
+  z pamięci zerowanej do pliku jądra.
+- Program startowy wybierał w OVMF tryb 2048×2048 jako „największy”.
+- Na 486 sprawdzanie zegara kończyło się za wcześnie (fałszywy alarm).
+
+### Znane ograniczenia
+
+- Nic z tego nie działało jeszcze na prawdziwym sprzęcie.
+- Bez przerwań MSI: gdy firmware nie poda linii przerwania, USB jest
+  odpytywane co 10 ms.
+- HID tylko w prostym protokole; myszy i tablety, które go nie mają, nie
+  zadziałają. Kółko myszy jest pomijane.
+- Jedna karta sieciowa naraz.
+- Ochrona DMA (VT-d) włączona przez firmware nie jest obsługiwana.

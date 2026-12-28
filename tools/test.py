@@ -72,7 +72,6 @@ class Machine:
             cmd += ["-audiodev", f"wav,id=a0,path={path}", "-device", controller, "-device", f"{codec},audiodev=a0"]
         if machine and not uefi:
             cmd += ["-machine", f"pc,{machine}"]
-        cmd += extra.split()
         # A pretend telephone on USB (tools/telephone.py), on QEMU's network.
         self.telephone = None
         if telephone:
@@ -90,6 +89,7 @@ class Machine:
                     "-device", "usb-redir,chardev=phone,bus=usb.0,id=phone",
                     "-netdev", "user,id=net", "-netdev", f"socket,id=wire,udp=127.0.0.1:{ports[0]},localaddr=127.0.0.1:{ports[1]}",
                     "-netdev", "hubport,id=a,hubid=1,netdev=net", "-netdev", "hubport,id=b,hubid=1,netdev=wire"]
+        cmd += extra.split()
         if not allow_reboot:
             cmd.append("-no-reboot")
         if cpu:

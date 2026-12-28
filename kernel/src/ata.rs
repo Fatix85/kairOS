@@ -2,9 +2,11 @@
 //!
 //! This covers the classic controller at the legacy port addresses, which
 //! is what old machines have and what emulators provide. Disks behind
-//! SATA controllers in AHCI mode and USB sticks need drivers of their own.
+//! SATA controllers in AHCI mode need a driver of their own. Images in
+//! memory and places on USB sticks are presented as drives here as well.
 
 use crate::port::{inb, inw, outb};
+use crate::usb::storage;
 use alloc::vec::Vec;
 use core::arch::asm;
 
@@ -31,6 +33,9 @@ pub struct Drive {
     /// For a drive that is really an image in memory: where the image
     /// is, and which sector number its first byte stands for.
     memory: Option<(u32, u32)>,
+    /// For a place on a USB stick: the stick, and the sector there that
+    /// stands for sector `first` here: (stick, there, first).
+    usb: Option<(u32, u32, u32)>,
 }
 
 impl Drive {
@@ -90,6 +95,9 @@ impl Drive {
             unsafe { core::ptr::copy_nonoverlapping(source, buffer.as_mut_ptr(), count * SECTOR) };
             return true;
         }
+        if let Some((stick, start, first)) = self.usb {
+            return lba >= first && lba + count as u32 <= self.sectors && storage::read(stick, start + (lba - first), buffer);
+        }
         if count == 0 || count > 255 || lba + count as u32 > self.sectors {
             return false;
         }
@@ -126,6 +134,18 @@ impl Drive {
             unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), target, count * SECTOR) };
             return true;
         }
+        if let Some((stick, start, first)) = self.usb {
+            if lba < first || lba + count as u32 > self.sectors {
+                return false;
+            }
+            // The first two blocks hold the note of which state of the file
+            // system is current. Everything it refers to must be safe
+            // before it is written, and itself right after.
+            let decisive = lba < first + 16;
+            return (!decisive || storage::flush(stick))
+                && storage::write(stick, start + (lba - first), data)
+                && (!decisive || storage::flush(stick));
+        }
         if count == 0 || count > 255 || lba + count as u32 > self.sectors {
             return false;
         }
@@ -159,7 +179,7 @@ impl Drive {
 }
 
 fn identify(io: u16, control: u16, slave: bool) -> Option<Drive> {
-    let mut drive = Drive { io, control, slave, sectors: 0, memory: None };
+    let mut drive = Drive { io, control, slave, sectors: 0, memory: None, usb: None };
     // Nothing connected: the bus floats high.
     if inb(io + 7) == 0xFF {
         return None;
@@ -191,6 +211,27 @@ impl Drive {
     pub fn in_memory(&self) -> bool {
         self.memory.is_some()
     }
+
+    pub fn on_usb(&self) -> bool {
+        self.usb.is_some()
+    }
+
+    /// Has the stick been pulled out?
+    pub fn gone(&self) -> bool {
+        self.usb.is_some_and(|(stick, _, _)| !storage::present(stick))
+    }
+}
+
+/// Places on USB sticks where a file system may be, as drives on which it
+/// starts at sector `first`.
+pub fn usb_drives(first: u32) -> Vec<Drive> {
+    storage::places(first)
+        .into_iter()
+        .filter_map(|(stick, start, sectors)| {
+            let sectors = first.checked_add(sectors)?;
+            Some(Drive { io: 0, control: 0, slave: false, sectors, memory: None, usb: Some((stick, start, first)) })
+        })
+        .collect()
 }
 
 /// The file system image the boot loader left in memory, as a drive. Its
@@ -210,6 +251,7 @@ pub fn memory_drive(first: u32) -> Option<Drive> {
         slave: false,
         sectors: first + info.ramdisk_size / SECTOR as u32,
         memory: Some((info.ramdisk_addr, first)),
+        usb: None,
     })
 }
 

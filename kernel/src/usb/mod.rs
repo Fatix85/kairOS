@@ -7,6 +7,7 @@
 
 pub mod hid;
 pub mod net;
+pub mod storage;
 mod xhci;
 
 use crate::util::{self, FmtBuf, Racy};
@@ -50,6 +51,7 @@ enum Driver {
     Hub { ports: u8 },
     Input,
     Network,
+    Storage,
 }
 
 struct Device {
@@ -75,6 +77,12 @@ static USB: Racy<Usb> = Racy::new(Usb { controllers: Vec::new(), devices: Vec::n
 /// Set by the shell: detach network adapters and look at them again.
 static REOPEN_NETWORK: AtomicBool = AtomicBool::new(false);
 
+/// Held while commands and control transfers are under way: a controller
+/// takes them from one thread at a time.
+static BUS: sched::Mutex = sched::Mutex::new();
+/// A stick was plugged in; see whether the file system waits for one.
+static NEW_STORAGE: AtomicBool = AtomicBool::new(false);
+
 fn on_irq() {
     for controller in USB.get().controllers.iter() {
         controller.acknowledge();
@@ -84,11 +92,15 @@ fn on_irq() {
 
 /// Pass finished transfers on to the drivers.
 fn pump_into(controller: &mut Controller) {
-    while let Some(event) = util::without_interrupts(|| controller.next_event()) {
-        util::without_interrupts(|| {
-            let _ = hid::on_event(&event) || net::on_event(&event);
-        });
-    }
+    // One event at a time, taken and passed on without interruption: other
+    // threads may be waiting for theirs in the same way.
+    while util::without_interrupts(|| {
+        let Some(event) = controller.next_event() else {
+            return false;
+        };
+        let _ = hid::on_event(&event) || net::on_event(&event) || storage::on_event(&event);
+        true
+    }) {}
 }
 
 fn pump() {
@@ -137,6 +149,7 @@ pub fn init() -> Summary {
             }
         }
         scan_hubs();
+        NEW_STORAGE.store(false, Ordering::Relaxed); // the caller mounts
         sched::spawn_kernel("usb", thread, 0);
     }
     Summary {
@@ -152,14 +165,19 @@ fn thread(_: usize) {
     loop {
         pump();
         hid::repeat_keys();
-        recover();
+        BUS.with(recover);
         if REOPEN_NETWORK.swap(false, Ordering::Relaxed) {
-            reopen_network();
+            BUS.with(reopen_network);
         }
         if timer::ticks().wrapping_sub(ports_at) >= timer::ms_to_ticks(200) {
             ports_at = timer::ticks();
-            scan_ports();
-            scan_hubs();
+            BUS.with(|| {
+                scan_ports();
+                scan_hubs();
+            });
+        }
+        if NEW_STORAGE.swap(false, Ordering::Relaxed) {
+            crate::fs::on_new_storage();
         }
         let waiting = || USB.get().controllers.iter().any(|c| !c.dead && c.event_waiting()).then_some(());
         sched::wait_until_timeout(waiting, 1);
@@ -220,6 +238,7 @@ fn detach_below(controller: usize, parent: u8, port: u8) {
     USB.get().controllers[controller].release(device.slot);
     hid::detach(controller, device.slot);
     net::detach(controller, device.slot);
+    storage::detach(controller, device.slot);
 }
 
 fn attach(index: usize, place: Place, parent: u8, parent_port: u8) {
@@ -237,6 +256,7 @@ fn attach(index: usize, place: Place, parent: u8, parent_port: u8) {
             controller.release(slot);
             hid::detach(index, slot);
             net::detach(index, slot);
+            storage::detach(index, slot);
         }
     }
 }
@@ -396,6 +416,13 @@ fn choose(controller: &mut Controller, device: &Device, configurations: &[Config
             hid::attach(controller, interface, pipe)?;
         }
         return Ok(Driver::Input);
+    }
+    for configuration in configurations {
+        if let Some(interface) = configuration.interfaces.iter().find(|i| storage::supports(i)) {
+            storage::attach(controller, slot, speed, configuration.value, interface)?;
+            NEW_STORAGE.store(true, Ordering::Relaxed);
+            return Ok(Driver::Storage);
+        }
     }
     // Network adapters and telephones. Several ways to talk may be on
     // offer; try them in order of preference.
@@ -573,6 +600,7 @@ pub fn list(mut each: impl FnMut(usize, &str, &str, (u16, u16), &str, &str, &str
             Driver::Hub { .. } => "hub",
             Driver::Input => "keyboard/mouse",
             Driver::Network => net::protocol_name(),
+            Driver::Storage => "storage",
         };
         each(
             device.controller,

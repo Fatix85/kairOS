@@ -9,9 +9,9 @@ __pycache__/
 # Local copies of earlier releases and of anything recorded during tests
 /archiwum/
 /obrazy/*
-!/obrazy/kairos-0.9-frania.img
-!/obrazy/kairos-0.9-frania-text.img
-!/obrazy/kairos-0.9-frania-uefi.img
+!/obrazy/kairos-0.10-frania.img
+!/obrazy/kairos-0.10-frania-text.img
+!/obrazy/kairos-0.10-frania-uefi.img
 *.wav
 
 # Output of sprawdz-sprzet.bat: a list of this computer's devices

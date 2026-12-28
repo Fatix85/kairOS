@@ -93,6 +93,33 @@ chat="!f1 down down down down down down down down ret"
 secure "chat: two questions, Anthropic format" "turns=3 last=second" "$trust" "write /etc/chat.conf url=https://kairos.test:8443/v1/messages" "append /etc/chat.conf model=test" "append /etc/chat.conf key=test-key" "$chat" "~1.5" "!f i r s t ret" "~2" "!s e c o n d ret" "~2" "fetch http://10.0.2.2:8099/last.txt"
 secure "chat: OpenAI format"                   "turns=1 last=hello" "$trust" "write /etc/chat.conf url=https://kairos.test:8443/v1/chat/completions" "append /etc/chat.conf format=openai" "append /etc/chat.conf model=test" "append /etc/chat.conf key=test-key" "$chat" "~1.5" "!h e l l o ret" "~2" "fetch http://10.0.2.2:8099/last.txt"
 
+# USB: input devices on a machine without PS/2, hubs, network adapters and
+# (pretend) telephones that share their connection.
+xhci="-device qemu-xhci,id=x"
+expect "USB: keyboard, no PS/2 at all"       "letter layer set to pl" --machine i8042=off --extra "$xhci -device usb-kbd" --keys "keys pl"
+expect "USB: keyboard behind two hubs"       "letter layer set to pl" --machine i8042=off --extra "$xhci -device usb-hub,port=1 -device usb-hub,port=1.3 -device usb-kbd,port=1.3.2" --keys "keys pl"
+expect "USB: keyboard plugged in while running" "layer: pl" --machine i8042=off --extra "$xhci" "%device_add driver=usb-kbd,id=k" "~2" "!k e y s spc p l ret" "~0.5" keys
+expect "USB: menu and window by mouse"       "calc" --machine i8042=off --extra "$xhci -device usb-mouse" "run calc" "~1" threads
+for way in ecm rndis; do
+    expect "USB network adapter ($way): 3 MB"    "$crc" --timeout 60 --extra "$xhci -netdev user,id=u -device usb-net,netdev=u" "usb net $way" "~6" "fetch http://10.0.2.2:8099/big.bin /home/big.bin" "sum /home/big.bin"
+done
+for way in ncm rndis; do
+    expect "USB telephone ($way): 3 MB"          "$crc" --timeout 60 --telephone $way "~5" "fetch http://10.0.2.2:8099/big.bin /home/big.bin" "sum /home/big.bin"
+done
+expect "USB telephone: 3 MB, no interrupts"  "$crc" --timeout 60 --machine pit=off,pic=off --telephone ncm "~5" "fetch http://10.0.2.2:8099/big.bin /home/big.bin" "sum /home/big.bin"
+expect "USB network: pulled out and back in" "1 of 1 answered" --timeout 60 --extra "$xhci -netdev user,id=u -device usb-net,netdev=u,id=n" "~5" "%device_del id=n" "~1.5" "%device_add driver=usb-net,netdev=u,id=m" "~6" "ping 10.0.2.2 1"
+expect "USB: nothing lost by plugging"       "Result: 27/27" --timeout 60 --extra "$xhci" "%device_add driver=usb-mouse,id=m" "%device_add driver=usb-kbd,id=k" "~2" "%device_del id=m" "%device_del id=k" "~2" test
+
+# The whole way at once, as on a computer of 2022: UEFI, dense screen, no
+# old timer, controller or PS/2, files on the stick, a telephone for a
+# network, and the chat over an encrypted connection.
+printf '%-44s' "UEFI rehearsal: chat over a telephone"
+if python3 tools/test.py --uefi --image build/kairos-uefi.img --mem 512 --timeout 150 --machine pit=off,pic=off,i8042=off --telephone ncm --shot build/rehearsal.png \
+    --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160 -device usb-kbd,bus=usb.0 -device usb-mouse,bus=usb.0" \
+    "~5" "net dns 10.0.2.2" "$trust" "write /etc/chat.conf url=https://kairos.test:8443/v1/messages" "append /etc/chat.conf model=test" "append /etc/chat.conf key=test-key" \
+    reboot "~5" "net dns 10.0.2.2" "$chat" "~1.5" "!f i r s t ret" "~2" "!s e c o n d ret" "~2" "fetch http://10.0.2.2:8099/last.txt" | tail -4 | grep -qF "turns=3 last=second"
+then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
+
 # Sound: the emulator records what the sound card plays; the recording
 # is then measured.
 python3 - "$www/tone.wav" <<'PY'
@@ -157,23 +184,34 @@ kill $web
 # Start through UEFI firmware (OVMF) instead of the BIOS: 64-bit processor,
 # modern chipset, image on a USB stick, files kept in memory.
 uefi() { name="$1"; want="$2"; shift 2; expect "$name" "$want" --uefi --image build/kairos-uefi.img --mem 256 --timeout 120 "$@"; }
-uefi "UEFI: starts, self-test passes"         "Result: 25/25" test
-uefi "UEFI: files from the image in memory"   "spin.kxp" "ls /bin"
-uefi "UEFI: snapshot of the in-memory files"  "one" "write /home/a one" "snapshot" "write /home/a two" "cat /.snapshots/1/home/a"
+uefi "UEFI: starts, self-test passes"         "Result: 27/27" test
+uefi "UEFI: programs from the image"   "spin.kxp" "ls /bin"
+uefi "UEFI: snapshot"  "one" "write /home/a one" "snapshot" "write /home/a two" "cat /.snapshots/1/home/a"
 uefi "UEFI: network card and ping"            "1 of 1 answered" --net e1000 "~3" "ping 10.0.2.2 1"
 uefi "UEFI: edit and save in Notes"           "abc" "!f1 down down ret" "~1.5" "!a b c ret" "!f5" "~0.8" "cat /home/notes.txt"
-uefi "UEFI: with 4 GB of memory"              "Result: 25/25" --mem 4096 test
+uefi "UEFI: with 4 GB of memory"              "Result: 27/27" --mem 4096 test
 
 # Newer hardware: old timer and interrupt controller switched off, dense
 # screen, screen memory above 4 GB.
-expect "no old timer: processor's own clock"  "Result: 25/25" --machine pit=off --timeout 60 test
+expect "no old timer: processor's own clock"  "Result: 27/27" --machine pit=off --timeout 60 test
 expect "no old timer or controller: keyboard" "letter layer set to de" --machine pit=off,pic=off --timeout 60 --keys "keys de"
-expect "no old timer or controller: programs" "Result: 25/25" --machine pit=off,pic=off --timeout 60 test
-uefi "UEFI: no old timer or controller"       "Result: 25/25" --machine pit=off,pic=off test
-uefi "UEFI: 4K screen, enlarged"              "Result: 25/25" --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test
+expect "no old timer or controller: programs" "Result: 27/27" --machine pit=off,pic=off --timeout 60 test
+uefi "UEFI: no old timer or controller"       "Result: 27/27" --machine pit=off,pic=off test
+uefi "UEFI: 4K screen, enlarged"              "Result: 27/27" --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test
 python3 tools/build.py --high-screen --out build/high.img > /dev/null 2>&1
 printf '%-44s' "UEFI: screen above 4 GB"
-if python3 tools/test.py --uefi --image build/high-uefi.img --mem 6144 --timeout 120 --high-shot build/high.png --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test | grep -q "Result: 25/25" \
+if python3 tools/test.py --uefi --image build/high-uefi.img --mem 6144 --timeout 120 --high-shot build/high.png --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test | grep -q "Result: 27/27" \
     && python3 -c "import sys; from PIL import Image; i = Image.open('build/high.png'); sys.exit(not (i.size == (3840, 2160) and len(i.getcolors(1 << 24)) > 40))"
 then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
 python3 tools/build.py > /dev/null 2>&1
+
+# Files on the USB stick the computer started from.
+uefi "UEFI: files on the stick survive restart" "still here" "write /home/keep.txt still here" reboot "cat /home/keep.txt"
+uefi "UEFI: 5 MB on the stick, every block"     "Every block matches" "mkfile /home/big.bin 5" reboot scrub
+cp build/kairos-uefi.img build/stick.img
+second="-blockdev driver=raw,node-name=d,file.driver=file,file.filename=build/stick.img -device usb-storage,drive=d,bus=x.0,id=s"
+expect "stick: pulled out and put back"         "second" --usb --timeout 60 --extra "-device qemu-xhci,id=x $second" "write /home/c.txt second" "%device_del id=s" "~1.5" "cat /home/c.txt" "%device_add driver=usb-storage,drive=d,bus=x.0,id=t" "~3" "cat /home/c.txt"
+head -c 20000000 /dev/urandom > build/foreign.img; before=$(sha256sum build/foreign.img)
+uefi "stick: someone else's next to it"         "Result: 27/27" --extra "-device qemu-xhci,id=x -drive if=none,id=f,format=raw,file=build/foreign.img -device usb-storage,drive=f,bus=x.0" test
+printf '%-44s' "stick: someone else's left untouched"
+if [ "$before" = "$(sha256sum build/foreign.img)" ]; then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi

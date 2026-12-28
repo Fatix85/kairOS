@@ -112,14 +112,16 @@ def run(cmd, **kwargs):
     subprocess.run(cmd, check=True, **kwargs)
 
 
-UEFI_IMAGE_SIZE = 32 * 1024 * 1024
+UEFI_IMAGE_SIZE = 64 * 1024 * 1024
 UEFI_PART_LBA = 2048
+UEFI_KFS_LBA = 32 * 1024 * 1024 // SECTOR  # second partition: the system's files
 
 
 def build_uefi(env, kernel, files, out, features=()):
-    """A disk image for computers that start through UEFI: one FAT
-    partition holding the loader, the kernel and the file system image
-    (which the loader places in memory)."""
+    """A disk image for computers that start through UEFI. A FAT partition
+    holds the loader, the kernel and a copy of the file system, which the
+    loader places in memory; a second partition is the file system itself,
+    used when the kernel can reach the stick."""
     extra = ["--features", ",".join(features)] if features else []
     run(["cargo", "build", "--release", *extra], cwd=ROOT / "uefi", env=env)
     loader = ROOT / "uefi" / "target" / "x86_64-unknown-uefi" / "release" / "bootx64.efi"
@@ -128,12 +130,15 @@ def build_uefi(env, kernel, files, out, features=()):
     (staging / "KERNEL.BIN").write_bytes(kernel)
     (staging / "SYSTEM.KFS").write_bytes(files)
 
-    sectors = UEFI_IMAGE_SIZE // SECTOR
     image = bytearray(UEFI_IMAGE_SIZE)
-    # Partition table: one entry of type EF (EFI system partition).
-    entry = bytes([0x00, 0xFE, 0xFF, 0xFF, 0xEF, 0xFE, 0xFF, 0xFF])
-    entry += UEFI_PART_LBA.to_bytes(4, "little") + (sectors - UEFI_PART_LBA).to_bytes(4, "little")
-    image[0x1BE:0x1BE + 16] = entry
+    # Partition table: EF is the EFI system partition, 4B a KairOS file system.
+    sectors = UEFI_KFS_LBA
+    parts = [(0xEF, UEFI_PART_LBA, sectors - UEFI_PART_LBA), (0x4B, UEFI_KFS_LBA, UEFI_IMAGE_SIZE // SECTOR - UEFI_KFS_LBA)]
+    for i, (kind, start, length) in enumerate(parts):
+        entry = bytes([0x00, 0xFE, 0xFF, 0xFF, kind, 0xFE, 0xFF, 0xFF])
+        entry += start.to_bytes(4, "little") + length.to_bytes(4, "little")
+        image[0x1BE + i * 16:0x1CE + i * 16] = entry
+    image[UEFI_KFS_LBA * SECTOR:UEFI_KFS_LBA * SECTOR + len(files)] = files
     image[0x1FE:0x200] = b"\x55\xAA"
     out.write_bytes(image)
 

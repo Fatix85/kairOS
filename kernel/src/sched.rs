@@ -377,6 +377,17 @@ impl Mutex {
         Mutex { locked: AtomicBool::new(false) }
     }
 
+    /// Run `f` if the lock is free right now.
+    pub fn try_with<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        if self.locked.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let result = f();
+        self.locked.store(false, Ordering::Release);
+        notify_all();
+        Some(result)
+    }
+
     /// Run `f` while holding the lock.
     pub fn with<R>(&self, f: impl FnOnce() -> R) -> R {
         wait_until(|| (!self.locked.swap(true, Ordering::Acquire)).then_some(()));

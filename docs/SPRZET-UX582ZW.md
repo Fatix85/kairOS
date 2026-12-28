@@ -18,12 +18,12 @@ konkretnego egzemplarza — tworzy ją `sprawdz-sprzet.bat` (plik `sprzet.txt`).
 | Grafika NVIDIA RTX 3070 Ti | osobny układ | nic — ekrany obsługuje układ Intela; RTX zostaje wyłączony | — | niepotrzebna |
 | Klawiatura | wbudowana; w laptopach ASUS zwykle widziana jak PS/2 | obecny sterownik PS/2, jeśli tak jest; inaczej I2C-HID | PS/2: tak | do potwierdzenia |
 | Płytka dotykowa | zwykle I2C-HID (ELAN/ASUS) | ACPI + sterownik I2C Intela + HID | nie | brak |
-| Mysz Arc z odbiornikiem | urządzenie USB HID | kontroler xHCI + HID | tak | brak |
+| Mysz Arc z odbiornikiem | urządzenie USB HID | kontroler xHCI + HID | tak | jest od 0.10, na laptopie nie sprawdzone |
 | Dźwięk | Intel HD Audio z kodekiem Realtek (wg opisów ALC294) | sterownik HD Audio (jest); głośniki wbudowane mogą wymagać osobnego włączenia wzmacniacza, specyficznego dla modelu | kontroler: tak; ten kodek: nie | sterownik ogólny: jest; głośniki: do potwierdzenia |
-| Wi-Fi | Intel AX211 | sterownik z firmware'em Intela, WPA2/WPA3 | nie | brak; zamiast tego telefon albo przejściówka Ethernet po USB |
+| Wi-Fi | Intel AX211 | sterownik z firmware'em Intela, WPA2/WPA3 | nie | brak; zamiast tego telefon albo przejściówka Ethernet po USB (jest od 0.10) |
 | Bluetooth | część AX211 | USB + stos Bluetooth | nie | brak |
 | Ethernet | brak gniazda | — | — | — |
-| USB | xHCI, dwa porty Thunderbolt 4, jeden USB-A | sterownik xHCI | tak | brak |
+| USB | xHCI, dwa porty Thunderbolt 4, jeden USB-A | sterownik xHCI | tak | jest od 0.10, na laptopie nie sprawdzone |
 | Bateria, klawisze funkcyjne, jasność | sterownik wbudowany (EC) przez ACPI | interpreter ACPI | częściowo | brak |
 | Kamera, czytnik kart | — | — | — | poza planem |
 
