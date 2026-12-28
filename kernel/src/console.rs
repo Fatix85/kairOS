@@ -71,8 +71,14 @@ enum Mode {
 
 struct Console {
     mode: Mode,
-    // framebuffer
+    // Framebuffer. While its memory cannot be reached (above 4 GB, before
+    // paging is on) `fb` is null and only the grid is kept.
     fb: *mut u8,
+    fb_phys: u64,
+    fb_size: u32,
+    /// Side of the square of screen pixels that shows one pixel; `width`
+    /// and `height` count these squares.
+    scale: usize,
     pitch: usize,
     width: usize,
     height: usize,
@@ -93,6 +99,9 @@ struct Console {
 static CON: Racy<Console> = Racy::new(Console {
     mode: Mode::None,
     fb: core::ptr::null_mut(),
+    fb_phys: 0,
+    fb_size: 0,
+    scale: 0, // all zeros here keep the grid out of the kernel file
     pitch: 0,
     width: 0,
     height: 0,
@@ -109,15 +118,26 @@ static CON: Racy<Console> = Racy::new(Console {
     cells: [BLANK; MAX_COLS * MAX_ROWS],
 });
 
+/// How many times to enlarge the picture so that text stays readable on
+/// very dense screens: the most that still leaves 1440x810 or more.
+fn scale_for(width: usize, height: usize) -> usize {
+    (width / 1440).min(height / 810).clamp(1, 4)
+}
+
 impl Console {
     fn init(&mut self, info: &BootInfo) {
         let bpp = info.fb_bpp as usize;
-        if info.fb_addr != 0 && info.fb_addr_high == 0 && (bpp == 32 || bpp == 24) && info.fb_width >= 320 {
+        if (info.fb_addr != 0 || info.fb_addr_high != 0) && (bpp == 32 || bpp == 24) && info.fb_width >= 320 {
             self.mode = Mode::Framebuffer;
-            self.fb = info.fb_addr as *mut u8;
+            self.fb_phys = (info.fb_addr_high as u64) << 32 | info.fb_addr as u64;
+            self.fb_size = info.fb_pitch.saturating_mul(info.fb_height);
+            if info.fb_addr_high == 0 {
+                self.fb = info.fb_addr as *mut u8;
+            }
+            self.scale = scale_for(info.fb_width as usize, info.fb_height as usize);
             self.pitch = info.fb_pitch as usize;
-            self.width = info.fb_width as usize;
-            self.height = info.fb_height as usize;
+            self.width = info.fb_width as usize / self.scale;
+            self.height = info.fb_height as usize / self.scale;
             self.bytes_pp = bpp / 8;
             *SHIFTS.get() = (info.fb_rpos, info.fb_gpos, info.fb_bpos);
             for (i, rgb) in PALETTE_RGB.iter().enumerate() {
@@ -127,7 +147,9 @@ impl Console {
             self.cols = (self.width / GLYPH_W).min(MAX_COLS);
             self.rows = (self.height / GLYPH_H).min(MAX_ROWS);
         } else {
-            self.mode = Mode::VgaText;
+            // Without a picture, UEFI leaves nothing to write text to; the
+            // grid is kept and the serial port still gets everything.
+            self.mode = if info.firmware == 1 { Mode::None } else { Mode::VgaText };
             self.cols = 80;
             self.rows = 25;
         }
@@ -169,6 +191,17 @@ impl Console {
 
     #[inline]
     fn fill_span(&mut self, x: usize, y: usize, len: usize, color: u32) {
+        for line in 0..self.scale {
+            self.fill_line(x * self.scale, y * self.scale + line, len * self.scale, color);
+        }
+    }
+
+    /// The same in actual screen pixels.
+    #[inline]
+    fn fill_line(&mut self, x: usize, y: usize, len: usize, color: u32) {
+        if self.fb.is_null() {
+            return;
+        }
         unsafe {
             let mut p = self.fb.add(y * self.pitch + x * self.bytes_pp);
             if self.bytes_pp == 4 {
@@ -190,6 +223,17 @@ impl Console {
     fn draw_cell(&mut self, col: usize, row: usize) {
         let cell = self.cells[row * MAX_COLS + col];
         match self.mode {
+            Mode::Framebuffer if self.scale > 1 => {
+                let fg = self.colors[cell.fg as usize];
+                let bg = self.colors[cell.bg as usize];
+                let (x, y) = (col * GLYPH_W, row * GLYPH_H);
+                for (dy, bits) in font::glyph(cell.glyph).iter().enumerate() {
+                    for dx in 0..GLYPH_W {
+                        self.fill_span(x + dx, y + dy, 1, if bits & (0x80 >> dx) != 0 { fg } else { bg });
+                    }
+                }
+            }
+            Mode::Framebuffer if self.fb.is_null() => {}
             Mode::Framebuffer => {
                 let fg = self.colors[cell.fg as usize];
                 let bg = self.colors[cell.bg as usize];
@@ -395,18 +439,39 @@ pub fn put_glyph(glyph: u16) {
 }
 
 /// Physical address and size in bytes of the framebuffer, if there is one.
-pub fn framebuffer() -> Option<(u32, u32)> {
+pub fn framebuffer() -> Option<(u64, u32)> {
     let con = CON.get();
     match con.mode {
-        Mode::Framebuffer => Some((con.fb as u32, (con.pitch * con.height) as u32)),
+        Mode::Framebuffer => Some((con.fb_phys, con.fb_size)),
         _ => None,
     }
 }
 
 /// Tell the console that the framebuffer now lives at another address
-/// (used once, when paging moves it into the kernel device window).
-pub fn relocate_framebuffer(addr: u32) {
-    CON.get().fb = addr as *mut u8;
+/// (used once, when paging moves it into the kernel device window), or
+/// that it cannot be reached at all.
+pub fn relocate_framebuffer(addr: Option<u32>) {
+    let con = CON.get();
+    if con.mode != Mode::Framebuffer {
+        return;
+    }
+    let Some(addr) = addr else {
+        con.mode = Mode::None;
+        return;
+    };
+    let first_time = con.fb.is_null();
+    con.fb = addr as *mut u8;
+    if first_time {
+        // Show what has been written so far.
+        for y in 0..con.height {
+            con.fill_span(0, y, con.width, con.colors[BG as usize]);
+        }
+        for row in 0..con.rows {
+            for col in 0..con.cols {
+                con.draw_cell(col, row);
+            }
+        }
+    }
 }
 
 /// Everything the graphics layer needs to know about the screen.
@@ -417,6 +482,8 @@ pub struct Video {
     pub width: usize,
     pub height: usize,
     pub bytes_pp: usize,
+    /// Screen pixels per pixel, in each direction.
+    pub scale: usize,
     pub shifts: (u32, u32, u32),
 }
 
@@ -430,6 +497,7 @@ pub fn video() -> Option<Video> {
         width: con.width,
         height: con.height,
         bytes_pp: con.bytes_pp,
+        scale: con.scale,
         shifts: *SHIFTS.get(),
     })
 }
@@ -496,24 +564,35 @@ fn draw_status_bar(left: &str, right: &str) {
     }
 }
 
+fn enlarged(scale: usize) -> &'static str {
+    match scale {
+        1 => "",
+        2 => " enlarged 2 times",
+        3 => " enlarged 3 times",
+        _ => " enlarged 4 times",
+    }
+}
+
 /// Describe the current video mode.
 pub fn describe(out: &mut dyn fmt::Write) -> fmt::Result {
     let con = CON.get();
     match con.mode {
         Mode::Framebuffer => write!(
             out,
-            "{}x{}, {} bits per pixel, {}x{} character console",
-            con.width,
-            con.height,
+            "{}x{}{}, {} bits per pixel, {}x{} character console",
+            con.width * con.scale,
+            con.height * con.scale,
+            enlarged(con.scale),
             con.bytes_pp * 8,
             con.cols,
             con.rows
         ),
         Mode::Window => write!(
             out,
-            "{}x{}, {} bits per pixel, desktop",
-            con.width,
-            con.height,
+            "{}x{}{}, {} bits per pixel, desktop",
+            con.width * con.scale,
+            con.height * con.scale,
+            enlarged(con.scale),
             con.bytes_pp * 8
         ),
         Mode::VgaText => write!(out, "VGA text mode 80x25"),

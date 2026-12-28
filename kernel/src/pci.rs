@@ -52,6 +52,20 @@ impl Device {
         self.read(0x10 + index * 4)
     }
 
+    /// Physical address of the registers behind memory BAR `index`; None
+    /// for an I/O port BAR, an unassigned one, or one this kernel cannot
+    /// reach (above 4 GB on a processor without PAE).
+    pub fn memory_bar(&self, index: u8) -> Option<u64> {
+        let low = self.bar(index);
+        if low & 1 != 0 {
+            return None;
+        }
+        // Type 2: a 64-bit address, continued in the next BAR.
+        let high = if low & 0x6 == 0x4 && index < 5 { self.bar(index + 1) } else { 0 };
+        let address = (high as u64) << 32 | (low & !0xF) as u64;
+        (address != 0 && (high == 0 || crate::paging::pae())).then_some(address)
+    }
+
     /// Let the device decode its I/O ports and memory and start transfers
     /// on its own (bus mastering).
     pub fn enable(&self) {

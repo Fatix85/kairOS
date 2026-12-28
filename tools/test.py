@@ -15,6 +15,7 @@ Exits with 0 when the system booted and answered every command.
 import argparse
 import json
 import os
+import re
 import select
 import socket
 import shutil
@@ -29,7 +30,7 @@ PROMPT = b"kairos> "
 
 
 class Machine:
-    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound="", uefi=False):
+    def __init__(self, image, cpu, mem, arch, usb=False, allow_reboot=False, net="", sound="", uefi=False, machine="", extra=""):
         self.dir = tempfile.mkdtemp(prefix="kairos-test-")
         self.qmp_path = os.path.join(self.dir, "qmp.sock")
         if uefi:
@@ -40,7 +41,7 @@ class Machine:
             firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
             variables = os.path.join(self.dir, "vars.fd")
             shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", variables)
-            disk = ["-machine", "q35",
+            disk = ["-machine", "q35" + (f",{machine}" if machine else ""),
                     "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
                     "-drive", f"if=pflash,format=raw,file={variables}",
                     "-drive", f"if=none,id=stick,format=raw,file={image},snapshot=on",
@@ -69,6 +70,9 @@ class Machine:
             path, _, models = sound.partition(",")
             controller, _, codec = (models or "intel-hda,hda-duplex").partition(",")
             cmd += ["-audiodev", f"wav,id=a0,path={path}", "-device", controller, "-device", f"{codec},audiodev=a0"]
+        if machine and not uefi:
+            cmd += ["-machine", f"pc,{machine}"]
+        cmd += extra.split()
         if not allow_reboot:
             cmd.append("-no-reboot")
         if cpu:
@@ -115,6 +119,18 @@ class Machine:
             reply = json.loads(self.qmp_file.readline())
             if "return" in reply or "error" in reply:
                 return reply
+
+    def high_screenshot(self, path):
+        """Picture of a screen the test build of the UEFI loader put above
+        4 GB, where no graphics card shows it: read from memory."""
+        from PIL import Image
+        log = self.log.decode("latin-1")
+        page = int(re.search(r"moved to page (\d+)", log)[1])
+        width, height = map(int, re.search(r"screen: (\d+) x (\d+)", log).groups())
+        assert page << 12 >= 1 << 32, "the screen is not above 4 GB"
+        raw = os.path.join(self.dir, "screen.raw")
+        self._qmp("pmemsave", val=page << 12, size=width * height * 4, filename=raw)
+        Image.frombytes("RGB", (width, height), Path(raw).read_bytes(), "raw", "BGRX").save(path)
 
     def screenshot(self, path):
         reply = self._qmp("screendump", filename=str(path), format="png")
@@ -180,12 +196,15 @@ def main():
     parser.add_argument("--mem", type=int, default=64)
     parser.add_argument("--arch", default="i386")
     parser.add_argument("--shot", default="")
+    parser.add_argument("--high-shot", default="", help="like --shot, for an image built with --high-screen")
     parser.add_argument("--boot-shot", default="", help="screenshot right after boot")
     parser.add_argument("--timeout", type=float, default=20)
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--usb", action="store_true", help="boot from an emulated USB stick")
     parser.add_argument("--uefi", action="store_true", help="start through UEFI firmware (uses the -uefi image)")
     parser.add_argument("--sound", default="", help="add a sound card and record what it plays: FILE.wav[,CONTROLLER,CODEC]")
+    parser.add_argument("--machine", default="", help="machine options, e.g. pit=off,pic=off")
+    parser.add_argument("--extra", default="", help="more QEMU arguments, e.g. a different display")
     parser.add_argument("--net", default="", help="network card model: e1000 or rtl8139")
     parser.add_argument("--keys", action="append", default=[],
                         help="command typed on the PS/2 keyboard instead of the serial port")
@@ -193,7 +212,8 @@ def main():
     args = parser.parse_args()
 
     machine = Machine(args.image, args.cpu, args.mem, args.arch, args.usb,
-                      allow_reboot="reboot" in args.commands, net=args.net, sound=args.sound, uefi=args.uefi)
+                      allow_reboot="reboot" in args.commands, net=args.net, sound=args.sound, uefi=args.uefi,
+                      machine=args.machine, extra=args.extra)
     ok = True
     try:
         if not machine.read_until(PROMPT, args.timeout):
@@ -258,6 +278,8 @@ def main():
             if not machine.read_until(PROMPT, args.timeout):
                 ok = False
                 break
+        if args.high_shot:
+            machine.high_screenshot(args.high_shot)
         if args.shot:
             time.sleep(0.3)
             machine.screenshot(args.shot)

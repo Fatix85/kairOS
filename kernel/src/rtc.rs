@@ -17,6 +17,16 @@ fn read(reg: u8) -> u8 {
     inb(0x71)
 }
 
+/// The seconds counter as stored, for watching it change.
+pub fn second() -> u8 {
+    for _ in 0..100_000 {
+        if read(0x0A) & 0x80 == 0 {
+            break;
+        }
+    }
+    read(0x00)
+}
+
 fn raw() -> [u8; 6] {
     // Wait until the chip is done updating its counters (bounded).
     for _ in 0..100_000 {

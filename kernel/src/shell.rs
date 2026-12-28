@@ -258,6 +258,13 @@ fn system() {
         kprintln!("this version manages the first {} MB only", mem.managed_kb / 1024);
     }
 
+    label("Paging");
+    if paging::pae() {
+        kprintln!("extended (PAE): devices above 4 GB can be reached");
+    } else {
+        kprintln!("classic: devices up to 4 GB");
+    }
+
     label("Video");
     let mut video = util::FmtBuf::<96>::new();
     let _ = console::describe(&mut video);
@@ -278,6 +285,14 @@ fn system() {
     } else {
         label("Boot drive");
         kprintln!("{:#04x} (BIOS number)", info.boot_drive);
+    }
+
+    label("Clock");
+    match crate::apic::clock() {
+        crate::apic::Clock::Pit => kprintln!("timer 8253"),
+        crate::apic::Clock::PitThroughApic => kprintln!("timer 8253 through the local APIC"),
+        crate::apic::Clock::Local(rate) => kprintln!("local APIC timer, {}.{:02} MHz", rate / 62_500, rate % 62_500 / 625),
+        crate::apic::Clock::Dead => kprintln!("none"),
     }
 
     label("Keys");
@@ -850,7 +865,7 @@ fn self_test() {
         paging::translate(dir, 0).is_none() && paging::translate(dir, guard).is_none(),
     );
     let paging_ok = memory::alloc_zeroed_frame().is_some_and(|frame| {
-        const PROBE: u32 = 0xF0FF_F000; // top of the device window, unused
+        const PROBE: u32 = 0xF43F_F000; // top of the device window, unused
         let mapped = paging::map(dir, PROBE, frame, paging::WRITABLE);
         let seen = mapped && unsafe {
             (PROBE as *mut u32).write_volatile(0xC0FF_EE00);

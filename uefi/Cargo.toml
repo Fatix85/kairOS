@@ -17,3 +17,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 debug = false
+
+[features]
+# Test build: the screen in memory above 4 GB (see picture()).
+high-screen = []

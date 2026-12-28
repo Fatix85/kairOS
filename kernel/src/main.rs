@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+mod apic;
 mod ata;
 mod audio;
 mod boot;
@@ -152,9 +153,15 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
     interrupts::set_fault_address_space(paging::kernel_dir());
     boot_ok!(
         "Paging: on, {} pages, kernel heap {} KB",
-        if cpu.has_pse() { "4 MB kernel" } else { "4 KB" },
+        if paging::pae() { "extended (PAE), 2 MB kernel" } else if cpu.has_pse() { "4 MB kernel" } else { "4 KB" },
         heap::HEAP_SIZE / 1024
     );
+    match apic::secure_clock() {
+        apic::Clock::Pit => {}
+        apic::Clock::PitThroughApic => boot_ok!("Clock: old timer, connected through the local APIC"),
+        apic::Clock::Local(_) => boot_ok!("Clock: the old timer is off; using the processor's own"),
+        apic::Clock::Dead => boot_warn!("Clock: nothing ticks - the system will hang when it has to wait"),
+    }
 
     sched::init("shell");
     sched::spawn_kernel("statusbar", status::thread, 0);

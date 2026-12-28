@@ -3,8 +3,9 @@
 
 use crate::port::{inb, io_wait, outb};
 use crate::util::{self, Racy};
-use crate::{console, input, keyboard, kprintln, mouse, paging, process, sched, serial, syscall, timer};
+use crate::{apic, console, input, keyboard, kprintln, mouse, paging, process, sched, serial, syscall, timer};
 use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 // --- interrupt entry points in assembly -------------------------------------
 //
@@ -79,6 +80,7 @@ ISR_NOERR 44
 ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
+ISR_NOERR 48
 ISR_NOERR 75
 
 .global isr_default
@@ -129,11 +131,12 @@ isr_table:
     .long isr24, isr25, isr26, isr27, isr28, isr29, isr30, isr31
     .long isr32, isr33, isr34, isr35, isr36, isr37, isr38, isr39
     .long isr40, isr41, isr42, isr43, isr44, isr45, isr46, isr47
+    .long isr48
 "#
 );
 
 extern "C" {
-    static isr_table: [u32; 48];
+    static isr_table: [u32; 49];
     fn isr_default();
     fn isr75();
 }
@@ -358,7 +361,7 @@ static IDT: Racy<[Gate; 256]> = Racy::new([Gate::EMPTY; 256]);
 fn load_idt() {
     let idt = IDT.get();
     for (vector, gate) in idt.iter_mut().enumerate() {
-        let handler = if vector < 48 {
+        let handler = if vector < 49 {
             unsafe { isr_table[vector] }
         } else {
             isr_default as *const () as u32
@@ -411,11 +414,41 @@ fn remap_pic() {
     outb(PIC2_DATA, 0b1110_1111);
 }
 
+/// Set once interrupts come from the I/O APIC instead of the 8259.
+static WITHOUT_PIC: AtomicBool = AtomicBool::new(false);
+
 fn end_of_interrupt(irq: u32) {
+    if WITHOUT_PIC.load(Ordering::Relaxed) {
+        apic::end_of_interrupt();
+        return;
+    }
     if irq >= 8 {
         outb(PIC2_CMD, 0x20);
     }
     outb(PIC1_CMD, 0x20);
+}
+
+/// Is there an 8259 at all? Its mask register remembers what is written.
+pub fn pic_present() -> bool {
+    util::without_interrupts(|| {
+        let saved = inb(PIC1_DATA);
+        let remembers = [0xAA, 0x55].into_iter().all(|pattern| {
+            outb(PIC1_DATA, pattern);
+            io_wait();
+            inb(PIC1_DATA) == pattern
+        });
+        outb(PIC1_DATA, saved);
+        remembers
+    })
+}
+
+/// Stop listening to the 8253's line; another timer has taken over.
+pub fn stop_old_clock() {
+    util::without_interrupts(|| outb(PIC1_DATA, inb(PIC1_DATA) | 1));
+}
+
+pub fn leave_pic() {
+    WITHOUT_PIC.store(true, Ordering::Relaxed);
 }
 
 /// Is this interrupt really in service? (IRQ7 and IRQ15 can be raised
@@ -430,7 +463,9 @@ static IRQ_HANDLERS: Racy<[Option<fn()>; 16]> = Racy::new([None; 16]);
 /// Attach a driver to a hardware interrupt line and start listening to it.
 /// Lines with a fixed owner (clock, keyboard, COM1, mouse) are refused.
 pub fn set_irq_handler(irq: u8, handler: fn()) -> bool {
-    if !matches!(irq, 3 | 5 | 9 | 10 | 11) {
+    // Through the I/O APIC, the lines of PCI devices are wired in ways only
+    // the firmware's tables describe; drivers then work by polling.
+    if !matches!(irq, 3 | 5 | 9 | 10 | 11) || WITHOUT_PIC.load(Ordering::Relaxed) {
         return false;
     }
     util::without_interrupts(|| {
@@ -456,7 +491,7 @@ pub fn init() {
 extern "C" fn interrupt_dispatch(frame: &mut Frame) {
     // The exact moment of every hardware interrupt feeds the random
     // number generator.
-    if (32..48).contains(&frame.int_no) {
+    if (32..=apic::TIMER_VECTOR).contains(&frame.int_no) {
         crate::crypto::random::event(frame.int_no);
     }
     match frame.int_no {
@@ -496,6 +531,11 @@ extern "C" fn interrupt_dispatch(frame: &mut Frame) {
                 handler();
             }
             end_of_interrupt(irq);
+        }
+        apic::TIMER_VECTOR => {
+            timer::on_tick();
+            apic::end_of_interrupt();
+            sched::on_tick();
         }
         SYSCALL_VECTOR => syscall::dispatch(frame),
         _ => {}

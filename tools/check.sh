@@ -163,3 +163,17 @@ uefi "UEFI: snapshot of the in-memory files"  "one" "write /home/a one" "snapsho
 uefi "UEFI: network card and ping"            "1 of 1 answered" --net e1000 "~3" "ping 10.0.2.2 1"
 uefi "UEFI: edit and save in Notes"           "abc" "!f1 down down ret" "~1.5" "!a b c ret" "!f5" "~0.8" "cat /home/notes.txt"
 uefi "UEFI: with 4 GB of memory"              "Result: 25/25" --mem 4096 test
+
+# Newer hardware: old timer and interrupt controller switched off, dense
+# screen, screen memory above 4 GB.
+expect "no old timer: processor's own clock"  "Result: 25/25" --machine pit=off --timeout 60 test
+expect "no old timer or controller: keyboard" "layer: de" --machine pit=off,pic=off --timeout 60 --keys "keys de"
+expect "no old timer or controller: programs" "Result: 25/25" --machine pit=off,pic=off --timeout 60 test
+uefi "UEFI: no old timer or controller"       "Result: 25/25" --machine pit=off,pic=off test
+uefi "UEFI: 4K screen, enlarged"              "Result: 25/25" --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test
+python3 tools/build.py --high-screen --out build/high.img > /dev/null 2>&1
+printf '%-44s' "UEFI: screen above 4 GB"
+if python3 tools/test.py --uefi --image build/high-uefi.img --mem 6144 --timeout 120 --high-shot build/high.png --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test | grep -q "Result: 25/25" \
+    && python3 -c "import sys; from PIL import Image; i = Image.open('build/high.png'); sys.exit(not (i.size == (3840, 2160) and len(i.getcolors(1 << 24)) > 40))"
+then echo "RESULT: as expected"; else echo "UNEXPECTED OUTPUT"; fi
+python3 tools/build.py > /dev/null 2>&1

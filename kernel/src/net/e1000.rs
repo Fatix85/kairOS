@@ -94,12 +94,9 @@ impl E1000 {
     }
 
     pub fn start(device: &pci::Device) -> Option<E1000> {
-        let bar = device.bar(0);
-        if bar & 1 != 0 || bar & 0x6 == 0x4 && device.bar(1) != 0 {
-            return None; // not memory-mapped, or above 4 GB
-        }
+        let bar = device.memory_bar(0)?;
         device.enable();
-        let regs = paging::map_device(bar & !0xF, 0x20000)?;
+        let regs = paging::map_device(bar, 0x20000)?;
         // One frame for both descriptor rings, then the packet buffers.
         let rings = memory::alloc_zeroed_frame()?;
         let buffers = memory::alloc_contiguous((RX_COUNT + TX_COUNT) * BUFFER / 4096)?;

@@ -65,6 +65,34 @@ fn cpuid(leaf: u32) -> (u32, u32, u32, u32) {
     (a, b, c, d)
 }
 
+/// Model-specific register, as (low, high) halves.
+pub unsafe fn read_msr(number: u32) -> (u32, u32) {
+    let (low, high): (u32, u32);
+    asm!("rdmsr", in("ecx") number, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+    (low, high)
+}
+
+pub unsafe fn write_msr(number: u32, low: u32, high: u32) {
+    asm!("wrmsr", in("ecx") number, in("eax") low, in("edx") high, options(nostack, preserves_flags));
+}
+
+/// Cycle counter; only where `has_tsc`.
+pub fn cycles() -> u64 {
+    let (low, high): (u32, u32);
+    unsafe { asm!("rdtsc", out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags)) };
+    (high as u64) << 32 | low as u64
+}
+
+/// Frequency of the crystal the processor's timers run from, in Hz, where
+/// the processor states it (CPUID leaf 0x15; Intel, since about 2015).
+pub fn crystal_hz() -> Option<u32> {
+    if !info().has_cpuid || cpuid(0).0 < 0x15 {
+        return None;
+    }
+    let (denominator, numerator, hz, _) = cpuid(0x15);
+    (denominator != 0 && numerator != 0 && hz != 0).then_some(hz)
+}
+
 pub fn init() {
     let info = INFO.get();
     info.has_cpuid = cpuid_supported();
@@ -120,6 +148,26 @@ impl CpuInfo {
     /// 4 MB pages (Page Size Extension).
     pub fn has_pse(&self) -> bool {
         self.features_edx & (1 << 3) != 0
+    }
+
+    /// Longer page table entries (Physical Address Extension). MSRs come
+    /// with every processor that has it.
+    pub fn has_pae(&self) -> bool {
+        self.features_edx & (1 << 6) != 0
+    }
+
+    /// Selectable memory types per page (Page Attribute Table).
+    pub fn has_pat(&self) -> bool {
+        self.features_edx & (1 << 16) != 0
+    }
+
+    pub fn has_tsc(&self) -> bool {
+        self.features_edx & (1 << 4) != 0
+    }
+
+    /// Local interrupt controller inside the processor.
+    pub fn has_apic(&self) -> bool {
+        self.features_edx & (1 << 9) != 0
     }
 
     pub fn vendor(&self) -> &str {

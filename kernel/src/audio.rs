@@ -385,7 +385,7 @@ impl Card {
 pub enum InitError {
     NotFound,
     /// The card's registers lie above 4 GB, out of reach of a 32-bit kernel.
-    Above4G,
+    OutOfReach,
     NoMemory,
     NoResponse,
 }
@@ -394,7 +394,7 @@ impl InitError {
     pub fn text(self) -> &'static str {
         match self {
             InitError::NotFound => "no supported card found",
-            InitError::Above4G => "card found, but its registers are above 4 GB (needs the 64-bit build)",
+            InitError::OutOfReach => "card found, but its registers have no address this processor can reach",
             InitError::NoMemory => "card found, but there is no memory for its buffers",
             InitError::NoResponse => "card found, but it does not come out of reset",
         }
@@ -409,20 +409,14 @@ pub fn init() -> Result<&'static str, InitError> {
         .into_iter()
         .find(|d| d.class == 0x04 && (d.subclass == 0x03 || d.subclass == 0x01 && d.vendor == 0x8086 && d.bar(0) & 1 == 0))
         .ok_or(InitError::NotFound)?;
-    let bar = device.bar(0);
-    if bar & 1 != 0 {
-        return Err(InitError::NotFound);
-    }
-    if bar & 0x6 == 0x4 && device.bar(1) != 0 {
-        return Err(InitError::Above4G);
-    }
+    let bar = device.memory_bar(0).ok_or(InitError::OutOfReach)?;
     device.enable();
     let intel = device.vendor == 0x8086;
     if intel {
         // Traffic class 0 for the audio link, as the chipset expects.
         device.write(0x44, device.read(0x44) & !0x7);
     }
-    let regs = paging::map_device(bar & !0xF, 0x4000).ok_or(InitError::NoMemory)?;
+    let regs = paging::map_device(bar, 0x4000).ok_or(InitError::NoMemory)?;
     let tables = memory::alloc_zeroed_frame().ok_or(InitError::NoMemory)?;
     let buffer = memory::alloc_contiguous(2 * HALF / 4096).ok_or(InitError::NoMemory)?;
     let mut card = Card {

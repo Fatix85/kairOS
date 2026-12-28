@@ -116,11 +116,12 @@ UEFI_IMAGE_SIZE = 32 * 1024 * 1024
 UEFI_PART_LBA = 2048
 
 
-def build_uefi(env, kernel, files, out):
+def build_uefi(env, kernel, files, out, features=()):
     """A disk image for computers that start through UEFI: one FAT
     partition holding the loader, the kernel and the file system image
     (which the loader places in memory)."""
-    run(["cargo", "build", "--release"], cwd=ROOT / "uefi", env=env)
+    extra = ["--features", ",".join(features)] if features else []
+    run(["cargo", "build", "--release", *extra], cwd=ROOT / "uefi", env=env)
     loader = ROOT / "uefi" / "target" / "x86_64-unknown-uefi" / "release" / "bootx64.efi"
     staging = BUILD / "uefi"
     staging.mkdir(exist_ok=True)
@@ -148,6 +149,7 @@ def build_uefi(env, kernel, files, out):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--text", action="store_true")
+    parser.add_argument("--high-screen", action="store_true", help="test build: UEFI loader puts the screen above 4 GB")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--out", default=str(BUILD / "kairos.img"))
     parser.add_argument("--size", type=int, default=IMAGE_SIZE // (1024 * 1024),
@@ -233,7 +235,7 @@ def main():
     uefi_out = None
     if shutil.which("mformat") and shutil.which("mcopy"):
         uefi_out = out.with_name(out.stem + "-uefi.img")
-        build_uefi(env, kernel, bytes(image[FS_LBA * SECTOR:]), uefi_out)
+        build_uefi(env, kernel, bytes(image[FS_LBA * SECTOR:]), uefi_out, ["high-screen"] if args.high_screen else ())
 
     print()
     print(f"  programs: {', '.join(programs)}")

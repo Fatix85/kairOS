@@ -234,11 +234,55 @@ pub fn text_width(s: &str) -> i32 {
     (s.chars().count() * GLYPH_W) as i32
 }
 
+/// Put one pixel, enlarged as the screen needs, straight onto the screen.
+unsafe fn put(v: &Video, x: usize, y: usize, color: u32) {
+    for line in 0..v.scale {
+        let mut p = (v.addr as *mut u8).add((y * v.scale + line) * v.pitch + x * v.scale * v.bytes_pp);
+        for _ in 0..v.scale {
+            if v.bytes_pp == 4 {
+                (p as *mut u32).write_volatile(color);
+            } else {
+                p.write_volatile(color as u8);
+                p.add(1).write_volatile((color >> 8) as u8);
+                p.add(2).write_volatile((color >> 16) as u8);
+            }
+            p = p.add(v.bytes_pp);
+        }
+    }
+}
+
+/// Copy `count` pixels of one line to the screen, each as a square.
+unsafe fn present_enlarged(v: &Video, src: *const u32, x: usize, y: usize, count: usize) {
+    if v.bytes_pp != 4 {
+        for i in 0..count {
+            put(v, x + i, y, src.add(i).read());
+        }
+        return;
+    }
+    // Line by line, left to right: the order screens take fastest.
+    for line in 0..v.scale {
+        let mut p = (v.addr as *mut u8).add((y * v.scale + line) * v.pitch + x * v.scale * 4) as *mut u32;
+        for i in 0..count {
+            let pixel = src.add(i).read();
+            for _ in 0..v.scale {
+                p.write(pixel);
+                p = p.add(1);
+            }
+        }
+    }
+}
+
 /// Copy part of the back buffer to the screen.
 pub fn present(rect: &Rect) {
     let v = video();
     let r = rect.intersect(&screen());
     if r.is_empty() {
+        return;
+    }
+    if v.scale > 1 {
+        for y in r.y..r.bottom() {
+            unsafe { present_enlarged(&v, row(y).add(r.x as usize), r.x as usize, y as usize, r.w as usize) };
+        }
         return;
     }
     for y in r.y..r.bottom() {
@@ -302,16 +346,7 @@ pub fn draw_pointer(x: i32, y: i32) {
                 continue;
             }
             let color = if kind == b'X' { outline } else { fill };
-            unsafe {
-                let p = (v.addr as *mut u8).add(py as usize * v.pitch + px as usize * v.bytes_pp);
-                if v.bytes_pp == 4 {
-                    (p as *mut u32).write_volatile(color);
-                } else {
-                    p.write_volatile(color as u8);
-                    p.add(1).write_volatile((color >> 8) as u8);
-                    p.add(2).write_volatile((color >> 16) as u8);
-                }
-            }
+            unsafe { put(&v, px as usize, py as usize, color) };
         }
     }
 }

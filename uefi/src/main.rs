@@ -30,8 +30,8 @@ const KERNEL_END_DEFAULT: u64 = 0x0100_0000;
 /// (hand-over data, files) is placed below this.
 const KERNEL_REACH: u64 = 0x3FFF_FFFF;
 /// Picture modes larger than this do not fit the kernel's screen window.
-const MAX_WIDTH: u32 = 1920;
-const MAX_HEIGHT: u32 = 1200;
+const MAX_WIDTH: u32 = 3840;
+const MAX_HEIGHT: u32 = 2400;
 
 const BOOT_MAGIC: u32 = 0x534F_524B; // "KROS"
 const INFO_MAGIC: u32 = 0x3249_424B; // "KBI2"
@@ -158,11 +158,17 @@ impl Firmware {
     /// Whole pages of memory that stay ours after the firmware is gone,
     /// placed below `limit`.
     fn pages(&self, bytes: u64, limit: u64) -> Option<u64> {
+        self.pages_for(2, bytes, limit)
+    }
+
+    /// The same for a given kind: 1 = code of a loader, 2 = its data (which
+    /// strict firmware does not allow to run).
+    fn pages_for(&self, kind: u32, bytes: u64, limit: u64) -> Option<u64> {
         let mut address = limit;
         let count = bytes.div_ceil(4096).max(1) as usize;
-        // 1 = anywhere below the given address; 2 = loader data.
+        // 1 = anywhere below the given address.
         let status = unsafe {
-            call!(self.boot, 40, fn(u32, u32, usize, *mut u64) -> Status, 1, 2, count, &mut address)
+            call!(self.boot, 40, fn(u32, u32, usize, *mut u64) -> Status, 1, kind, count, &mut address)
         };
         (status & ERROR_BIT == 0).then_some(address)
     }
@@ -235,7 +241,10 @@ unsafe fn picture(firmware: &Firmware) -> Option<Picture> {
         }
         let (width, height, format) = (*info.add(1), *info.add(2), *info.add(3));
         let area = width as u64 * height as u64;
-        if format <= 2 && width <= MAX_WIDTH && height <= MAX_HEIGHT && area > best_area {
+        // The shape of a real screen, 5:4 to 12:5; some firmware also lists
+        // square and other odd modes.
+        let shaped = width * 4 >= height * 5 && width * 5 <= height * 12;
+        if format <= 2 && shaped && width <= MAX_WIDTH && height <= MAX_HEIGHT && area > best_area {
             (best, best_area) = (number, area);
         }
     }
@@ -252,6 +261,23 @@ unsafe fn picture(firmware: &Firmware) -> Option<Picture> {
         _ => return None, // no memory to draw into
     };
     let address = read_unaligned((mode as *const u8).add(24) as *const u64);
+    // For tests only: pretend the screen's memory lies above 4 GB, which no
+    // emulated graphics card offers. The tester reads the picture from there.
+    #[cfg(feature = "high-screen")]
+    let address = {
+        let _ = address;
+        // 2 = at exactly this address; 2 = loader data. Needs 6 GB of memory.
+        let mut high = 0x1_8000_0000u64;
+        let count = (per_line as usize * 4 * height as usize).div_ceil(4096);
+        let status = call!(firmware.boot, 40, fn(u32, u32, usize, *mut u64) -> Status, 2, 2, count, &mut high);
+        if status & ERROR_BIT != 0 {
+            return None;
+        }
+        firmware.print("  screen moved to page ");
+        firmware.number(high >> 12);
+        firmware.print("\n");
+        high
+    };
     Some(Picture { address, width, height, pitch: per_line * 4, shifts })
 }
 
@@ -264,6 +290,10 @@ global_asm!(
 .global trampoline_start, trampoline_table_address, trampoline_table, trampoline_end
 trampoline_start:
     cli
+    mov rax, cr4
+    btr rax, 23                 // shadow stacks off: the far return below
+    btr rax, 17                 // is not one they would accept; no PCIDs
+    mov cr4, rax
     lgdt [rip + trampoline_register]
     lea rax, [rip + 2f]
     push 0x08
@@ -284,8 +314,7 @@ trampoline_start:
     rdmsr
     and eax, 0xFFFFFEFF         // and it stays off
     wrmsr
-    mov eax, cr4
-    and eax, 0xFFFFFFDF         // plain 32-bit page tables for the kernel
+    xor eax, eax                // the kernel chooses its own extensions
     mov cr4, eax
     mov eax, 0x534F524B
     mov ebx, esi
@@ -369,7 +398,7 @@ unsafe fn start(image: Handle, system: *mut c_void) -> ! {
     // converted memory map, the firmware's own map, and the trampoline.
     const MAP_BYTES: u64 = 64 * 1024;
     let (Some(handover), Some(map), Some(low)) =
-        (firmware.pages(MAP_BYTES, KERNEL_REACH), firmware.pages(MAP_BYTES, 0xFFFF_FFFF), firmware.pages(4096, 0xFFFF_FFFF))
+        (firmware.pages(MAP_BYTES, KERNEL_REACH), firmware.pages(MAP_BYTES, 0xFFFF_FFFF), firmware.pages_for(1, 4096, 0xFFFF_FFFF))
     else {
         firmware.fail("not enough memory below 4 GB.")
     };
