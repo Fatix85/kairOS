@@ -1,0 +1,977 @@
+//! The shell: KairOS's command line.
+
+use crate::console::{self, AMBER, CYAN, DIM, FG, GREEN, RED, WHITE};
+use crate::input::{self, BACKSPACE, CTRL_C, DOWN, ENTER, UP};
+use crate::keyboard::{self, Layout};
+use crate::{boot, cpu, font, fs, heap, kcolor, kprint, kprintln, memory, paging, power, process, programs};
+use crate::{netcmd, sched, status, timer, tools, util, wm};
+use crate::{CODENAME, VERSION};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::arch::asm;
+use core::fmt::Write;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+const HISTORY_MAX: usize = 32;
+
+pub fn run() -> ! {
+    let mut history: Vec<String> = Vec::new();
+    loop {
+        let line = read_line(&history);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if history.last().map(String::as_str) != Some(line) {
+            if history.len() == HISTORY_MAX {
+                history.remove(0);
+            }
+            history.push(String::from(line));
+        }
+        execute(line);
+    }
+}
+
+fn prompt() {
+    kcolor!(AMBER, "kairos");
+    kcolor!(DIM, "> ");
+}
+
+/// Replace the line being typed (used when browsing history).
+fn replace_line(line: &mut String, new: &str) {
+    for _ in 0..line.chars().count() {
+        kprint!("\x08 \x08");
+    }
+    line.clear();
+    line.push_str(new);
+    kprint!("{}", new);
+}
+
+fn read_line(history: &[String]) -> String {
+    prompt();
+    console::cursor(true);
+    let max_len = console::cols().saturating_sub(12).max(20);
+    let mut line = String::new();
+    let mut position = history.len();
+    loop {
+        match input::read_key() {
+            ENTER => {
+                console::cursor(false);
+                kprintln!();
+                return line;
+            }
+            BACKSPACE => {
+                if line.pop().is_some() {
+                    kprint!("\x08 \x08");
+                }
+            }
+            CTRL_C => replace_line(&mut line, ""),
+            UP => {
+                if position > 0 {
+                    position -= 1;
+                    replace_line(&mut line, &history[position]);
+                }
+            }
+            DOWN => {
+                if position < history.len() {
+                    position += 1;
+                    let new = history.get(position).map_or("", String::as_str);
+                    replace_line(&mut line, new);
+                }
+            }
+            key => {
+                if let Some(c) = char::from_u32(key) {
+                    if !c.is_control() && line.chars().count() < max_len {
+                        line.push(c);
+                        kprint!("{}", c);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn execute(line: &str) {
+    let command = line.split_whitespace().next().unwrap_or("");
+    let args = line[command.len()..].trim();
+    match command {
+        "help" | "?" => help(),
+        "system" => system(),
+        "memory" => memory_report(),
+        "time" => time(),
+        "clear" => console::clear(),
+        "echo" => kprintln!("{}", args),
+        "base" => base(args),
+        "glyphs" => glyphs(),
+        "colors" => colors(),
+        "keys" => keys(args),
+        "ls" => list_files(args),
+        "cat" => show_file(args),
+        "write" => write_file(args),
+        "append" => append_file(args),
+        "mkdir" => report(args, fs::mkdir(args)),
+        "rm" => report(args, fs::remove(args)),
+        "disk" => disk(args),
+        "cp" => copy_file(args),
+        "sum" => checksum(args),
+        "mkfile" => make_file(args),
+        "net" => netcmd::net_command(args),
+        "ping" => netcmd::ping(args),
+        "resolve" => netcmd::resolve(args),
+        "fetch" => netcmd::fetch(args),
+        "post" => netcmd::post(args),
+        "trust" => netcmd::trust(),
+        "pci" => netcmd::pci_list(),
+        "snapshot" => tools::snapshot(args),
+        "freeze" => tools::freeze(),
+        "thaw" => tools::thaw(),
+        "scrub" => tools::scrub(),
+        "hash" => tools::hash(args),
+        "dupes" => tools::dupes(args),
+        "seal" => tools::seal_file(args),
+        "unseal" => tools::unseal_file(args),
+        "vault" => tools::vault(args),
+        "approve" => tools::approve(args),
+        "sound" => netcmd::sound(args),
+        "volume" => netcmd::volume(args),
+        "beep" => netcmd::beep(args),
+        "play" => netcmd::play(args),
+        "programs" => list_programs(),
+        "run" => {
+            run_program(args, false, true);
+        }
+        "bg" => {
+            run_program(args, true, true);
+        }
+        "threads" => threads(),
+        "kill" => kill(args),
+        "test" => self_test(),
+        "frania" => frania(),
+        "panic" => panic_command(args),
+        "reboot" => reboot(),
+        // Anything else may be the name of a program.
+        _ => {
+            if !run_program(line, false, false) {
+                kcolor!(RED, "Unknown command: ");
+                kprintln!("{}", command);
+                kprintln!("Type \"help\" for a list of commands.");
+            }
+        }
+    }
+}
+
+fn help() {
+    const COMMANDS: &[(&str, &str)] = &[
+        ("help", "this list"),
+        ("system", "version, processor, memory, video"),
+        ("memory", "BIOS memory map, frames and heap"),
+        ("time", "date, time of day and uptime"),
+        ("clear", "clear the screen"),
+        ("echo <text>", "print text"),
+        ("base <radix> <number>", "write a number in any base from 2 to 36"),
+        ("glyphs", "accented letters and the full font table"),
+        ("colors", "color palette"),
+        ("keys [us|de|pl]", "show or set the right-Alt letter layer"),
+        ("ls [path]", "list a directory"),
+        ("cat <file>", "print a text file"),
+        ("write <file> <text>", "create a file or replace its contents"),
+        ("append <file> <text>", "add a line to the end of a file"),
+        ("mkdir <path>", "create a directory"),
+        ("rm <path>", "delete a file or an empty directory"),
+        ("cp <from> <to>", "copy a file"),
+        ("sum <file>", "size and CRC-32 checksum of a file"),
+        ("mkfile <file> <MB>", "create a file of the given size with test data"),
+        ("disk [grow]", "file system size and free space; grow it to fill the drive"),
+        ("snapshot [name|list|restore n|drop n]", "keep the present state of all files; go back to it"),
+        ("freeze / thaw", "make nothing permanent until thawed (a restart discards it)"),
+        ("scrub", "check every block on the disk against its checksum"),
+        ("hash <file>", "SHA-256 fingerprint of a file"),
+        ("dupes [dir]", "find files with identical contents"),
+        ("seal <file> / unseal <file>.sealed", "encrypt a file with a passphrase; decrypt it"),
+        ("vault [add|new|show|remove <name>]", "encrypted store for passwords and keys"),
+        ("approve <program>", "allow a program that did not come with the system to run"),
+        ("net [dhcp|static|dns]", "network card, address and neighbours; change settings"),
+        ("net log / net off / net on", "what was requested from the network; cut all traffic"),
+        ("ping <host> [count]", "check that a host answers"),
+        ("resolve <name>", "look up the address of a host name"),
+        ("fetch <url> [file]", "get a document over HTTP or HTTPS; print it or save it"),
+        ("trust", "list the certificate authorities trusted for HTTPS"),
+        ("post <url> <file>", "send a file over HTTP and print the reply"),
+        ("pci", "list devices on the PCI bus"),
+        ("sound [nodes]", "sound card and its outputs; the chip's own description"),
+        ("volume <0-100>", "set the loudness"),
+        ("beep [Hz] [ms]", "play a tone"),
+        ("play <file.wav>", "play a sound file (16-bit, 44100 or 48000 Hz)"),
+        ("programs", "list built-in programs (calc, paint, mines, clock open windows)"),
+        ("run <program>", "run a program and wait for it (Ctrl+C stops it)"),
+        ("bg <program>", "run a program in the background"),
+        ("threads", "list threads"),
+        ("kill <id>", "stop a user program"),
+        ("test", "kernel self-test"),
+        ("frania", "wash cycle"),
+        ("panic [rust|stack|null]", "crash the kernel on purpose"),
+        ("reboot", "restart the computer"),
+    ];
+    kprintln!("Commands:");
+    for (name, description) in COMMANDS {
+        kprint!("  ");
+        kcolor!(AMBER, "{:<26}", name);
+        kprintln!("{}", description);
+    }
+    kcolor!(DIM, "Up and down arrows recall earlier commands. A program name alone runs it.\n");
+}
+
+fn label(name: &str) {
+    kcolor!(CYAN, "  {:<14}", name);
+}
+
+fn system() {
+    let info = boot::info();
+    let cpu = cpu::info();
+    let mem = memory::stats();
+    let (start, image_end, end) = boot::kernel_range();
+
+    label("System");
+    kprintln!("KairOS {} \"{}\" (x86, 32-bit)", VERSION, CODENAME);
+
+    label("Processor");
+    if !cpu.has_cpuid {
+        kprintln!("not identified (no CPUID)");
+    } else {
+        let name = if cpu.brand().is_empty() { cpu.vendor() } else { cpu.brand() };
+        kprintln!("{}", name);
+        label("");
+        kprintln!("{}, family {}, model {}, stepping {}", cpu.vendor(), cpu.family, cpu.model, cpu.stepping);
+        label("Extensions");
+        for (name, present) in cpu.features() {
+            if present {
+                kprint!("{} ", name);
+            }
+        }
+        kprintln!();
+    }
+
+    label("Memory");
+    kprintln!("{} MB usable, {} of {} frames free", mem.usable_kb / 1024, mem.free_frames, mem.total_frames);
+    if mem.usable_kb / 1024 > mem.managed_kb / 1024 + 1 {
+        label("");
+        kprintln!("this version manages the first {} MB only", mem.managed_kb / 1024);
+    }
+
+    label("Video");
+    let mut video = util::FmtBuf::<96>::new();
+    let _ = console::describe(&mut video);
+    kprintln!("{}", video.as_str());
+
+    label("Kernel");
+    kprintln!(
+        "{:#x}-{:#x}: code and data {} KB, working memory {} KB",
+        start,
+        end,
+        (image_end - start) / 1024,
+        (end - image_end) / 1024
+    );
+
+    label("Boot drive");
+    kprintln!("{:#04x} (BIOS number)", info.boot_drive);
+
+    label("Keys");
+    kprintln!("{}", keyboard::layout().name());
+
+    label("Uptime");
+    let up = timer::uptime_secs();
+    kprintln!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60);
+}
+
+fn memory_report() {
+    kprintln!("BIOS memory map (E820):");
+    for entry in memory::map() {
+        let (base, length) = (entry.base, entry.length);
+        kprint!("  {:#012x} - {:#012x}  ", base, base + length - 1);
+        if length >= 1024 * 1024 {
+            kprint!("{:>7} MB  ", length / (1024 * 1024));
+        } else {
+            kprint!("{:>7} KB  ", length / 1024);
+        }
+        if entry.kind == 1 {
+            kcolor!(GREEN, "{}\n", entry.kind_name());
+        } else {
+            kcolor!(DIM, "{}\n", entry.kind_name());
+        }
+    }
+
+    let mem = memory::stats();
+    kprintln!();
+    kprintln!(
+        "4 KB frames: {} free of {} ({} MB free)",
+        mem.free_frames,
+        mem.total_frames,
+        mem.free_frames / 256
+    );
+
+    let h = heap::stats();
+    kprintln!(
+        "Kernel heap: {} B used of {} KB, peak {} B, {} allocations, {} free blocks",
+        h.used,
+        heap::HEAP_SIZE / 1024,
+        h.peak,
+        h.allocations,
+        h.free_blocks
+    );
+}
+
+fn time() {
+    let (h, m, s) = status::clock();
+    if let Some(boot) = status::boot_time() {
+        label("Date");
+        kprintln!("{:04}-{:02}-{:02} (at boot)", boot.year, boot.month, boot.day);
+    }
+    label("Time");
+    kprintln!("{:02}:{:02}:{:02} (hardware clock)", h, m, s);
+    label("Uptime");
+    let ms = timer::uptime_ms();
+    kprintln!("{}:{:02}:{:02}.{:02}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000 / 10);
+}
+
+/// Write a number in any positional system.
+fn base(args: &str) {
+    let mut parts = args.split_whitespace();
+    let radix = parts.next().and_then(|p| p.parse::<u32>().ok());
+    let number = parts.next().and_then(|text| {
+        match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            Some(hex) => u64::from_str_radix(hex, 16).ok(),
+            None => text.parse::<u64>().ok(),
+        }
+    });
+    let (radix, number) = match (radix, number) {
+        (Some(r), Some(n)) if (2..=36).contains(&r) => (r as u64, n),
+        _ => {
+            kprintln!("Usage: base <2-36> <number>     e.g. base 14 255");
+            kprintln!("Give the number in decimal, or in hexadecimal with a 0x prefix.");
+            return;
+        }
+    };
+
+    const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut buffer = [0u8; 64];
+    let mut at = buffer.len();
+    let mut rest = number;
+    loop {
+        at -= 1;
+        buffer[at] = DIGITS[(rest % radix) as usize];
+        rest /= radix;
+        if rest == 0 {
+            break;
+        }
+    }
+    let digits = core::str::from_utf8(&buffer[at..]).unwrap_or("?");
+    kprint!("{} (decimal) = ", number);
+    kcolor!(AMBER, "{}", digits);
+    kprintln!(" (base {})", radix);
+}
+
+fn glyphs() {
+    kprintln!("From the video ROM:  ä ö ü ß é è ê à ç ñ å æ ô û ï á í ó ú ¿ ¡ £ ½ ° ± µ");
+    kprintln!("Built by the kernel: ą ć ę ł ń ś ź ż č ě ň ř š ž ý");
+    kprintln!("                     Ą Ć Ę Ł Ń Ó Ś Ź Ż Č Š Ž Á Í Ú");
+    kprintln!("Box drawing:         ┌────┐ │ └────┘ ═══ █▓▒░ ▀▄ • ← → ↑ ↓");
+    kprintln!();
+    kprintln!("Font table ({} glyphs):", font::COUNT);
+    for row in 0..font::COUNT.div_ceil(32) {
+        kprint!("  ");
+        for col in 0..32 {
+            let glyph = row * 32 + col;
+            // Glyph 0 is blank; the last row is only partly filled.
+            console::put_glyph(if glyph == 0 || glyph >= font::COUNT { b' ' as u16 } else { glyph });
+            console::put_glyph(b' ' as u16);
+        }
+        kprintln!();
+    }
+}
+
+fn colors() {
+    const NAMES: &[(u8, &str)] = &[
+        (FG, "text"),
+        (DIM, "dim"),
+        (AMBER, "amber"),
+        (GREEN, "green"),
+        (RED, "red"),
+        (CYAN, "cyan"),
+        (WHITE, "white"),
+    ];
+    for (color, name) in NAMES {
+        kprint!("  ");
+        kcolor!(*color, "████████  {}\n", name);
+    }
+}
+
+fn keys(args: &str) {
+    if args.is_empty() {
+        kprint!("Right-Alt letter layer: ");
+        kcolor!(AMBER, "{}", keyboard::layout().name());
+        kprint!("  (available:");
+        for layout in Layout::ALL {
+            kprint!(" {}", layout.name());
+        }
+        kprintln!(")");
+        return;
+    }
+    match Layout::ALL.into_iter().find(|l| l.name() == args) {
+        Some(layout) => {
+            keyboard::set_layout(layout);
+            // Remembered across restarts when there is a disk.
+            let saved = fs::write("/etc/keys", layout.name().as_bytes()).is_ok();
+            kprintln!(
+                "Right-Alt letter layer set to {}{}.",
+                layout.name(),
+                if saved { " and saved" } else { "" }
+            );
+        }
+        None => kprintln!("Unknown layout. Usage: keys [us|de|pl]"),
+    }
+}
+
+// --- files -------------------------------------------------------------------
+
+fn report(path: &str, result: Result<(), fs::Error>) {
+    if let Err(error) = result {
+        kcolor!(RED, "{}: ", if path.is_empty() { "(no path)" } else { path });
+        kprintln!("{}", error.text());
+    }
+}
+
+fn list_files(path: &str) {
+    let path = if path.is_empty() { "/" } else { path };
+    match fs::list(path) {
+        Ok(entries) => {
+            for entry in &entries {
+                match entry.kind {
+                    fs::Kind::Dir => {
+                        kprint!("  {:>11}  ", "<dir>");
+                        kcolor!(CYAN, "{}/\n", entry.name);
+                    }
+                    fs::Kind::File => kprintln!("  {:>11}  {}", entry.size, entry.name),
+                }
+            }
+            if entries.is_empty() {
+                kcolor!(DIM, "  (empty)\n");
+            }
+        }
+        Err(error) => report(path, Err(error)),
+    }
+}
+
+fn show_file(path: &str) {
+    match fs::read(path) {
+        Ok(data) => {
+            for chunk in data.utf8_chunks() {
+                kprint!("{}", chunk.valid());
+                if !chunk.invalid().is_empty() {
+                    kprint!("?");
+                }
+            }
+            if !data.ends_with(b"\n") {
+                kprintln!();
+            }
+        }
+        Err(error) => report(path, Err(error)),
+    }
+}
+
+fn write_file(args: &str) {
+    let (path, text) = args.split_once(' ').unwrap_or((args, ""));
+    if path.is_empty() {
+        kprintln!("Usage: write <file> <text>");
+        return;
+    }
+    let mut data = String::from(text);
+    data.push('\n');
+    report(path, fs::write(path, data.as_bytes()));
+}
+
+fn append_file(args: &str) {
+    let (path, text) = args.split_once(' ').unwrap_or((args, ""));
+    if path.is_empty() {
+        kprintln!("Usage: append <file> <text>");
+        return;
+    }
+    let mut data = String::from(text);
+    data.push('\n');
+    let end = fs::size(path).unwrap_or(0);
+    report(path, fs::write_at(path, end, data.as_bytes()));
+}
+
+/// Size of the pieces large files are moved in.
+const CHUNK: usize = 256 * 1024;
+
+/// Read a file piece by piece, handing each piece to `each`. Returns the
+/// number of bytes read.
+fn for_each_chunk(path: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), fs::Error>) -> Result<u64, fs::Error> {
+    let mut buffer = alloc::vec![0u8; CHUNK];
+    let mut offset = 0u64;
+    loop {
+        let count = fs::read_at(path, offset, &mut buffer)?;
+        if count == 0 {
+            return Ok(offset);
+        }
+        each(offset, &buffer[..count])?;
+        offset += count as u64;
+    }
+}
+
+fn print_size(bytes: u64) {
+    if bytes >= 10 * 1024 * 1024 {
+        kprint!("{} MB", bytes / (1024 * 1024));
+    } else if bytes >= 10 * 1024 {
+        kprint!("{} KB", bytes / 1024);
+    } else {
+        kprint!("{} B", bytes);
+    }
+}
+
+fn copy_file(args: &str) {
+    let Some((from, to)) = args.split_once(' ').map(|(a, b)| (a, b.trim())).filter(|(_, b)| !b.is_empty()) else {
+        kprintln!("Usage: cp <from> <to>");
+        return;
+    };
+    if let Err(error) = fs::size(from) {
+        return report(from, Err(error));
+    }
+    // Start from an empty file, then add the pieces.
+    let result = fs::write(to, &[]).and_then(|()| for_each_chunk(from, |offset, data| fs::write_at(to, offset, data)));
+    match result {
+        Ok(bytes) => {
+            kprint!("Copied ");
+            print_size(bytes);
+            kprintln!(".");
+        }
+        Err(error) => {
+            // Do not leave half a copy behind.
+            let _ = fs::remove(to);
+            report(to, Err(error));
+        }
+    }
+}
+
+fn checksum(path: &str) {
+    let mut crc = 0;
+    let started = timer::uptime_ms();
+    match for_each_chunk(path, |_, data| {
+        crc = fs::crc32_update(crc, data);
+        Ok(())
+    }) {
+        Ok(bytes) => {
+            let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
+            kprintln!("{:08x}  {} bytes  ({} KB/s)", crc, bytes, bytes * 1000 / 1024 / ms);
+        }
+        Err(error) => report(path, Err(error)),
+    }
+}
+
+/// Create a file of a given size. The contents follow a fixed pattern, so
+/// its checksum depends only on the size.
+fn make_file(args: &str) {
+    let parsed = args.split_once(' ').and_then(|(path, mb)| Some((path, mb.trim().parse::<u64>().ok()?)));
+    let Some((path, megabytes)) = parsed.filter(|&(_, mb)| mb > 0) else {
+        kprintln!("Usage: mkfile <file> <megabytes>");
+        return;
+    };
+    let total = megabytes * 1024 * 1024;
+    let mut buffer = alloc::vec![0u8; CHUNK];
+    let started = timer::uptime_ms();
+    let mut result = fs::write(path, &[]);
+    let mut offset = 0u64;
+    while result.is_ok() && offset < total {
+        for (i, pair) in buffer.chunks_exact_mut(4).enumerate() {
+            let word = (offset / 4) as u32 + i as u32;
+            pair.copy_from_slice(&word.wrapping_mul(2_654_435_761).to_le_bytes());
+        }
+        let count = CHUNK.min((total - offset) as usize);
+        result = fs::write_at(path, offset, &buffer[..count]);
+        offset += count as u64;
+    }
+    match result {
+        Ok(()) => {
+            let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
+            kprintln!("Wrote {} MB ({} KB/s).", megabytes, total * 1000 / 1024 / ms);
+        }
+        Err(error) => {
+            // Do not leave half a file behind.
+            let _ = fs::remove(path);
+            report(path, Err(error));
+        }
+    }
+}
+
+fn disk(args: &str) {
+    if args == "grow" {
+        match fs::grow() {
+            Ok(0) => kprintln!("The file system already fills the drive."),
+            Ok(added) => kprintln!("File system grown by {} MB.", added / 1024),
+            Err(error) => kprintln!("{}", error.text()),
+        }
+        return;
+    }
+    match fs::usage() {
+        Ok(usage) => {
+            label("File system");
+            kprintln!("KFS, {} MB in 4 KB blocks", usage.total_kb / 1024);
+            label("Free");
+            kprintln!("{} MB ({} KB)", usage.free_kb / 1024, usage.free_kb);
+            if usage.capacity_kb > usage.total_kb {
+                label("Drive");
+                kprintln!(
+                    "{} MB more available; \"disk grow\" adds it",
+                    (usage.capacity_kb - usage.total_kb) / 1024
+                );
+            }
+            if usage.snapshots != 0 {
+                label("Snapshots");
+                kprintln!("{} (\"snapshot list\" shows them)", usage.snapshots);
+            }
+            if usage.frozen {
+                label("State");
+                kcolor!(AMBER, "frozen: changes are not kept after a restart\n");
+            }
+            label("Generation");
+            kprintln!("{} (changes committed since the disk was made)", usage.generation - 1);
+        }
+        Err(error) => kprintln!("{}", error.text()),
+    }
+}
+
+// --- programs and threads ----------------------------------------------------
+
+fn list_programs() {
+    kprintln!("Built into the kernel (all run in ring 3):");
+    for program in programs::PROGRAMS {
+        kprint!("  ");
+        kcolor!(AMBER, "{:<10}", program.name);
+        kprint!("{:>6} B  ", program.image.len());
+        kprintln!("{}", program.about);
+    }
+    if let Ok(entries) = fs::list("/bin") {
+        kprintln!("On disk in /bin (these take precedence):");
+        kprint!(" ");
+        for entry in entries {
+            if let Some(name) = entry.name.strip_suffix(".kxp") {
+                kprint!(" {}", name);
+            }
+        }
+        kprintln!();
+    }
+}
+
+/// Start a program: the first word is its name, the rest is handed to it.
+/// Returns false if there is no such program (and `complain` is off).
+fn run_program(args: &str, background: bool, complain: bool) -> bool {
+    let (name, param) = args.split_once(' ').unwrap_or((args, ""));
+    match process::launch(name, param.trim()) {
+        Ok(id) if background => kprintln!("Started {} as thread {}.", name, id),
+        Ok(id) => wait_foreground(id),
+        Err("no such program") if !complain => return false,
+        Err(reason) => {
+            kcolor!(RED, "Cannot start {}: ", if name.is_empty() { "(nothing)" } else { name });
+            kprintln!("{}", reason);
+        }
+    }
+    true
+}
+
+/// Sleep until the program ends. Ctrl+C stops it.
+fn wait_foreground(id: u32) {
+    loop {
+        let finished = sched::wait_until(|| {
+            if !sched::alive(id) {
+                return Some(true);
+            }
+            match input::try_pop() {
+                Some(CTRL_C) => Some(false),
+                _ => None,
+            }
+        });
+        if finished {
+            break;
+        }
+        if sched::kill(id).is_ok() {
+            kcolor!(DIM, "[kernel] ");
+            kprintln!("thread {} stopped by Ctrl+C", id);
+        }
+    }
+}
+
+fn threads() {
+    kcolor!(CYAN, "  {:>3}  {:<12} {:<7} {:<9} {:>9}\n", "ID", "NAME", "RING", "STATE", "CPU TIME");
+    sched::list(|t| {
+        let ms = t.cpu_ticks * (1000 / timer::HZ);
+        kprintln!(
+            "  {:>3}  {:<12} {:<7} {:<9} {:>5}.{:02} s",
+            t.id,
+            t.name.as_str(),
+            if t.user { "user" } else { "kernel" },
+            t.state.name(),
+            ms / 1000,
+            ms % 1000 / 10
+        );
+    });
+}
+
+fn kill(args: &str) {
+    let Ok(id) = args.parse::<u32>() else {
+        kprintln!("Usage: kill <thread id>     (see \"threads\")");
+        return;
+    };
+    match sched::kill(id) {
+        Ok(()) => kprintln!("Thread {} stopped.", id),
+        Err(reason) => kprintln!("Cannot stop thread {}: {}.", id, reason),
+    }
+}
+
+// --- self-test ---------------------------------------------------------------
+
+static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+fn counting_thread(rounds: usize) {
+    for _ in 0..rounds {
+        TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        sched::yield_now();
+    }
+}
+
+/// Run a program and wait for it to end, with no keyboard handling.
+fn run_and_wait(name: &str) -> bool {
+    let Some(program) = programs::find(name) else {
+        return false;
+    };
+    match process::spawn(program.name, program.image, "") {
+        Ok(id) => {
+            sched::wait_until(|| (!sched::alive(id)).then_some(()));
+            sched::collect();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Quick check of the kernel's basic mechanisms.
+fn self_test() {
+    let mut passed = 0;
+    let mut total = 0;
+    let mut check = |name: &str, ok: bool| {
+        total += 1;
+        kprint!("  [ ");
+        if ok {
+            passed += 1;
+            kcolor!(GREEN, "ok");
+        } else {
+            kcolor!(RED, "!!");
+        }
+        kprintln!(" ]  {}", name);
+    };
+
+    // Heap: allocate, use, free without a leak.
+    let before = heap::stats().used;
+    let heap_ok = {
+        let numbers: Vec<u32> = (0..1000).collect();
+        let mut text = String::new();
+        for i in 0..50 {
+            let _ = write!(text, "{} ", i);
+        }
+        let boxed: Vec<Vec<u8>> = (1..40).map(|n| alloc::vec![n as u8; n * 13]).collect();
+        numbers.iter().sum::<u32>() == 499_500
+            && text.ends_with("49 ")
+            && boxed.iter().all(|v| v.iter().all(|&b| b as usize == v.len() / 13))
+            && heap::stats().used > before
+    };
+    check("heap: allocate and read back", heap_ok);
+    check("heap: free without a leak", heap::stats().used == before);
+
+    // Frames: three distinct ones above 1 MB, write and read, give back.
+    sched::collect();
+    let free_before = memory::stats().free_frames;
+    let frames = [memory::alloc_frame(), memory::alloc_frame(), memory::alloc_frame()];
+    let frames_ok = match frames {
+        [Some(a), Some(b), Some(c)] => {
+            let distinct = a != b && b != c && a != c;
+            let mut rw = true;
+            for (i, addr) in [a, b, c].into_iter().enumerate() {
+                let ptr = addr as *mut u32;
+                let pattern = 0xA5A5_0000 | i as u32;
+                unsafe {
+                    ptr.write_volatile(pattern);
+                    rw &= ptr.read_volatile() == pattern;
+                }
+            }
+            distinct && rw && a >= 0x10_0000 && memory::stats().free_frames == free_before - 3
+        }
+        _ => false,
+    };
+    for frame in frames.into_iter().flatten() {
+        memory::free_frame(frame);
+    }
+    check("memory: allocate frames", frames_ok);
+    check("memory: return frames", memory::stats().free_frames == free_before);
+
+    // Clock: about five ticks should pass in 50 ms.
+    let t0 = timer::ticks();
+    timer::sleep_ms(50);
+    let elapsed = timer::ticks().wrapping_sub(t0);
+    check("clock: interrupt every 10 ms", (4..=7).contains(&elapsed));
+    check("interrupts enabled", util::interrupts_enabled());
+
+    // Cryptography against published answers.
+    use crate::crypto::{random, selftest};
+    check("crypto: SHA-256, SHA-384, SHA-512, HMAC", selftest::hashes());
+    check("crypto: ChaCha20-Poly1305", selftest::cipher());
+    check("crypto: X25519 key agreement", selftest::key_agreement());
+    check("crypto: PBKDF2 password stretching", selftest::password_keys());
+    check("crypto: ECDSA P-256 and P-384 signatures", selftest::signatures());
+    check("crypto: RSA signatures, 2048 to 4096 bits", selftest::rsa_signatures());
+    let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+    random::fill(&mut a);
+    random::fill(&mut b);
+    check("crypto: random numbers differ", a != b && a != [0; 32] && random::events_seen() > 100);
+
+    // Paging: the null page and the stack guard must not be mapped, and a
+    // page mapped by hand must show the frame behind it.
+    let dir = paging::kernel_dir();
+    let (guard, _) = boot::boot_stack();
+    check(
+        "paging: null page and stack guard unmapped",
+        paging::translate(dir, 0).is_none() && paging::translate(dir, guard).is_none(),
+    );
+    let paging_ok = memory::alloc_zeroed_frame().is_some_and(|frame| {
+        const PROBE: u32 = 0xF0FF_F000; // top of the device window, unused
+        let mapped = paging::map(dir, PROBE, frame, paging::WRITABLE);
+        let seen = mapped && unsafe {
+            (PROBE as *mut u32).write_volatile(0xC0FF_EE00);
+            (frame as *const u32).read_volatile() == 0xC0FF_EE00
+        };
+        let unmapped = paging::unmap(dir, PROBE) == Some(frame);
+        memory::free_frame(frame);
+        seen && unmapped && paging::translate(dir, PROBE).is_none()
+    });
+    check("paging: map, access, unmap", paging_ok);
+
+    // Threads: three of them count concurrently.
+    TEST_COUNTER.store(0, Ordering::Relaxed);
+    let workers = [(); 3].map(|_| sched::spawn_kernel("worker", counting_thread, 500));
+    sched::wait_until(|| workers.iter().flatten().all(|&id| !sched::alive(id)).then_some(()));
+    check(
+        "threads: three workers ran to completion",
+        workers.iter().all(Option::is_some) && TEST_COUNTER.load(Ordering::Relaxed) == 1500,
+    );
+
+    // User programs: a well-behaved one, then one that attacks the kernel.
+    let user_ok = run_and_wait("hello");
+    check("ring 3: program ran and exited", user_ok);
+    let survived = run_and_wait("poke");
+    check("ring 3: kernel survived a hostile program", survived);
+    sched::collect();
+    check("ring 3: all program memory returned", memory::stats().free_frames == free_before);
+
+    // Disk: a file survives a round trip, and deleting it gives the space
+    // back.
+    if let Ok(before) = fs::usage() {
+        const PATH: &str = "/selftest.tmp";
+        let data: Vec<u8> = (0..10_000u32).map(|i| (i * 7 + i / 251) as u8).collect();
+        let stored = fs::write(PATH, &data).is_ok();
+        let same = fs::read(PATH).is_ok_and(|back| back == data);
+        check("disk: write a file and read it back", stored && same);
+        let removed = fs::remove(PATH).is_ok() && fs::read(PATH) == Err(fs::Error::NotFound);
+        let space_back = fs::usage().is_ok_and(|after| after.free_kb == before.free_kb);
+        check("disk: delete it and get the space back", removed && space_back);
+
+        // A file too big for direct pointers, written in pieces out of
+        // order, with a gap that was never written.
+        const SIZE: u64 = 3 * 1024 * 1024;
+        let pattern = |offset: u64| (offset / 4096 * 31 + offset % 251) as u8;
+        let mut piece = alloc::vec![0u8; 128 * 1024];
+        let mut written = true;
+        for start in [2_500_000u64, 0, 1_000_000, SIZE - piece.len() as u64] {
+            for (i, byte) in piece.iter_mut().enumerate() {
+                *byte = pattern(start + i as u64);
+            }
+            written &= fs::write_at(PATH, start, &piece).is_ok();
+        }
+        let mut large_ok = written && fs::size(PATH) == Ok(SIZE);
+        for (start, filled) in [(0u64, true), (1_000_000, true), (2_500_000, true), (500_000, false), (SIZE - 1000, true)] {
+            let count = fs::read_at(PATH, start, &mut piece[..1000]).unwrap_or(0);
+            large_ok &= count == 1000;
+            large_ok &= piece[..1000].iter().enumerate().all(|(i, &byte)| {
+                byte == if filled { pattern(start + i as u64) } else { 0 }
+            });
+        }
+        // Overwrite a few bytes in the middle; the neighbours must stay.
+        large_ok &= fs::write_at(PATH, 1_000_010, b"KairOS").is_ok();
+        large_ok &= fs::read_at(PATH, 1_000_008, &mut piece[..10]) == Ok(10);
+        large_ok &= piece[2..8] == *b"KairOS" && piece[0] == pattern(1_000_008) && piece[9] == pattern(1_000_017);
+        check("disk: large file in pieces, with a gap", large_ok);
+        let cleaned = fs::remove(PATH).is_ok() && fs::usage().is_ok_and(|after| after.free_kb == before.free_kb);
+        check("disk: large file deleted, space back", cleaned);
+    }
+
+    // Desktop: a program opens a window, is stopped, and its window memory
+    // comes back.
+    if wm::running() {
+        let window_ok = programs::find("clock")
+            .and_then(|p| process::spawn(p.name, p.image, "").ok())
+            .is_some_and(|id| {
+                timer::sleep_ms(400);
+                let had_window = memory::stats().free_frames < free_before;
+                let killed = sched::kill(id).is_ok();
+                timer::sleep_ms(200);
+                sched::collect();
+                had_window && killed
+            });
+        check("desktop: program opened a window", window_ok);
+        check("desktop: window memory returned", memory::stats().free_frames == free_before);
+    }
+
+    kprintln!("Result: {}/{}", passed, total);
+}
+
+/// Wash cycle. No water involved.
+fn frania() {
+    const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+    const STAGES: &[(&str, u32, u32)] =
+        &[("Prewash", 10, 90), ("Main wash", 14, 70), ("Rinse", 10, 70), ("Spin", 28, 25)];
+    for (name, turns, delay) in STAGES {
+        kprint!("  {:<12}", name);
+        for i in 0..*turns {
+            kcolor!(AMBER, "{}", SPINNER[(i % 4) as usize]);
+            timer::sleep_ms(*delay);
+            kprint!("\x08");
+        }
+        kcolor!(GREEN, "done\n");
+    }
+    kprintln!("  Finished. The floor is dry.");
+}
+
+#[inline(never)]
+#[allow(unconditional_recursion)]
+fn recurse(depth: u32) -> u32 {
+    let filler = [depth; 64];
+    core::hint::black_box(&filler);
+    recurse(depth + 1) + filler[0]
+}
+
+fn panic_command(args: &str) {
+    match args {
+        "rust" => panic!("panic requested by the user"),
+        "stack" => {
+            recurse(0);
+        }
+        "null" => unsafe {
+            core::ptr::null::<u32>().read_volatile();
+        },
+        // UD2 exists precisely to raise an invalid opcode exception.
+        _ => unsafe { asm!("ud2", options(noreturn)) },
+    }
+}
+
+fn reboot() -> ! {
+    kprintln!("Rebooting...");
+    timer::sleep_ms(200);
+    power::reboot()
+}

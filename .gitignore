@@ -1,0 +1,16 @@
+# Build output
+/build/
+/kernel/target/
+/user/target/
+__pycache__/
+*.pyc
+
+# Local copies of earlier releases and of anything recorded during tests
+/archiwum/
+/obrazy/*
+!/obrazy/kairos-0.8-frania.img
+!/obrazy/kairos-0.8-frania-text.img
+*.wav
+
+# Output of sprawdz-sprzet.bat: a list of this computer's devices
+/sprzet.txt

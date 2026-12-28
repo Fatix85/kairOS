@@ -1,0 +1,271 @@
+//! Text editor. Opens the file named in its start-up text, or
+//! /home/notes.txt. F5 saves.
+#![no_std]
+#![no_main]
+
+use kairos::gui::*;
+use kairos::*;
+
+const W: i32 = 616;
+const H: i32 = 424;
+const STATUS_H: i32 = 24;
+const HINT_H: i32 = 22;
+const MARGIN: i32 = 8;
+const TEXT_Y: i32 = STATUS_H + 6;
+const COLS: usize = ((W - 2 * MARGIN) / GLYPH_W) as usize;
+const ROWS: usize = ((H - TEXT_Y - HINT_H - 4) / GLYPH_H) as usize;
+
+const BG: u32 = 0x0E1428;
+const BAR: u32 = 0x1B2540;
+const TEXT: u32 = 0xD7DCE6;
+const DIM: u32 = 0x7A8499;
+const AMBER: u32 = 0xF2A33A;
+const GREEN: u32 = 0x7BD88F;
+const RED: u32 = 0xFF6B6B;
+
+const CAPACITY: usize = 32 * 1024;
+const MAX_ROWS: usize = 2048;
+
+/// A row as shown on screen: byte range in the text, and whether it ends
+/// at a line break (or the end of the text) rather than at the right edge.
+#[derive(Clone, Copy)]
+struct Row {
+    start: usize,
+    end: usize,
+    hard: bool,
+}
+
+static mut BUFFER: [u8; CAPACITY] = [0; CAPACITY];
+static mut ROW_TABLE: [Row; MAX_ROWS] = [Row { start: 0, end: 0, hard: false }; MAX_ROWS];
+
+struct Editor {
+    text: &'static mut [u8; CAPACITY],
+    rows: &'static mut [Row; MAX_ROWS],
+    row_count: usize,
+    len: usize,
+    cursor: usize,
+    /// First row shown.
+    top: usize,
+    path: Text<96>,
+    state: &'static str,
+    state_color: u32,
+}
+
+fn char_len(lead: u8) -> usize {
+    match lead {
+        0xF0..=0xFF => 4,
+        0xE0..=0xEF => 3,
+        0xC0..=0xDF => 2,
+        _ => 1,
+    }
+}
+
+impl Editor {
+    /// Split the text into screen rows, wrapping at the right edge.
+    fn layout(&mut self) {
+        let mut count = 0;
+        let (mut start, mut col, mut i) = (0, 0, 0);
+        while i < self.len && count < MAX_ROWS - 1 {
+            let byte = self.text[i];
+            if byte == b'\n' {
+                self.rows[count] = Row { start, end: i, hard: true };
+                count += 1;
+                i += 1;
+                start = i;
+                col = 0;
+                continue;
+            }
+            if col == COLS {
+                self.rows[count] = Row { start, end: i, hard: false };
+                count += 1;
+                start = i;
+                col = 0;
+            }
+            col += 1;
+            i += char_len(byte);
+        }
+        self.rows[count] = Row { start, end: self.len, hard: true };
+        self.row_count = count + 1;
+    }
+
+    fn slice(&self, start: usize, end: usize) -> &str {
+        core::str::from_utf8(&self.text[start..end.min(self.len)]).unwrap_or("?")
+    }
+
+    /// Row and column of the cursor.
+    fn position(&self) -> (usize, usize) {
+        let row = (0..self.row_count)
+            .find(|&r| {
+                let row = self.rows[r];
+                self.cursor >= row.start && (self.cursor < row.end || (self.cursor == row.end && row.hard))
+            })
+            .unwrap_or(self.row_count - 1);
+        (row, self.slice(self.rows[row].start, self.cursor).chars().count())
+    }
+
+    /// Byte position of column `col` in `row`, or the row's end if shorter.
+    fn locate(&self, row: usize, col: usize) -> usize {
+        let Row { start, end, hard } = self.rows[row];
+        let text = self.slice(start, end);
+        let offset = text.char_indices().nth(col).map(|(i, _)| i);
+        match offset {
+            Some(offset) => start + offset,
+            // The end of a wrapped row is the start of the next one, so
+            // stop one character short of it.
+            None if !hard => start + text.char_indices().last().map_or(0, |(i, _)| i),
+            None => end,
+        }
+    }
+
+    fn insert(&mut self, bytes: &[u8]) {
+        if self.len + bytes.len() > CAPACITY {
+            return;
+        }
+        self.text.copy_within(self.cursor..self.len, self.cursor + bytes.len());
+        self.text[self.cursor..self.cursor + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        self.cursor += bytes.len();
+        self.modified();
+    }
+
+    fn step_back(&self) -> usize {
+        let mut i = self.cursor.saturating_sub(1);
+        while i > 0 && self.text[i] & 0xC0 == 0x80 {
+            i -= 1;
+        }
+        i
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let from = self.step_back();
+        self.text.copy_within(self.cursor..self.len, from);
+        self.len -= self.cursor - from;
+        self.cursor = from;
+        self.modified();
+    }
+
+    fn modified(&mut self) {
+        self.state = "modified";
+        self.state_color = AMBER;
+    }
+
+    fn key(&mut self, key: u32) {
+        match key {
+            KEY_F5 => self.save(),
+            KEY_ENTER => self.insert(b"\n"),
+            KEY_BACKSPACE => self.backspace(),
+            9 => self.insert(b"    "),
+            KEY_LEFT => self.cursor = self.step_back(),
+            KEY_RIGHT if self.cursor < self.len => self.cursor += char_len(self.text[self.cursor]),
+            KEY_UP | KEY_DOWN => {
+                let (row, col) = self.position();
+                let target = if key == KEY_UP { row.checked_sub(1) } else { Some(row + 1) };
+                if let Some(target) = target.filter(|&t| t < self.row_count) {
+                    self.cursor = self.locate(target, col);
+                }
+            }
+            _ => {
+                if let Some(c) = char::from_u32(key).filter(|c| !c.is_control()) {
+                    let mut encoded = [0u8; 4];
+                    self.insert(c.encode_utf8(&mut encoded).as_bytes());
+                }
+            }
+        }
+    }
+
+    fn save(&mut self) {
+        if fs::write(self.path.as_str(), &self.text[..self.len]) {
+            self.state = "saved";
+            self.state_color = GREEN;
+        } else {
+            self.state = "could not save";
+            self.state_color = RED;
+        }
+    }
+
+    fn draw(&mut self, window: &mut Window) {
+        self.layout();
+        let (row, col) = self.position();
+        // Scroll just enough to keep the cursor in view.
+        if row < self.top {
+            self.top = row;
+        } else if row >= self.top + ROWS {
+            self.top = row + 1 - ROWS;
+        }
+
+        window.fill(0, 0, W, H, BG);
+        window.fill(0, 0, W, STATUS_H, BAR);
+        window.text(MARGIN, 4, self.path.as_str(), TEXT);
+        let state_x = W - MARGIN - self.state.len() as i32 * GLYPH_W;
+        window.text(state_x, 4, self.state, self.state_color);
+
+        for line in 0..ROWS.min(self.row_count - self.top) {
+            let Row { start, end, .. } = self.rows[self.top + line];
+            let y = TEXT_Y + line as i32 * GLYPH_H;
+            window.text(MARGIN, y, core::str::from_utf8(&self.text[start..end]).unwrap_or("?"), TEXT);
+        }
+        let cursor_y = TEXT_Y + (row - self.top) as i32 * GLYPH_H;
+        window.fill(MARGIN + col as i32 * GLYPH_W, cursor_y, 2, GLYPH_H, AMBER);
+
+        window.fill(0, H - HINT_H, W, HINT_H, BAR);
+        let x = window.text(MARGIN, H - HINT_H + 3, "F5", AMBER);
+        window.text(x + GLYPH_W, H - HINT_H + 3, "Save", DIM);
+        let mut info = Text::<48>::new();
+        info.push_str("line ").push_num(row as u64 + 1, 1).push_str(", column ").push_num(col as u64 + 1, 1);
+        info.push_str("   ").push_num(self.len as u64, 1).push_str(" bytes");
+        window.text(W - MARGIN - info.len() as i32 * GLYPH_W, H - HINT_H + 3, info.as_str(), DIM);
+        window.present();
+    }
+}
+
+#[no_mangle]
+fn main() {
+    let Some(mut window) = Window::open(W, H, "Notes") else {
+        print("notes needs the desktop.\n");
+        return;
+    };
+    let mut editor = Editor {
+        text: unsafe { &mut *(&raw mut BUFFER) },
+        rows: unsafe { &mut *(&raw mut ROW_TABLE) },
+        row_count: 1,
+        len: 0,
+        cursor: 0,
+        top: 0,
+        path: Text::new(),
+        state: "new file",
+        state_color: DIM,
+    };
+    let mut given = [0u8; 96];
+    let given = param(&mut given);
+    editor.path.push_str(if given.is_empty() { "/home/notes.txt" } else { given });
+
+    match fs::read(editor.path.as_str(), &mut editor.text[..]) {
+        Some(size) if size <= CAPACITY && core::str::from_utf8(&editor.text[..size]).is_ok() => {
+            editor.len = size;
+            editor.state = "saved";
+            editor.state_color = GREEN;
+        }
+        Some(_) => {
+            editor.state = "not a text file, or too large";
+            editor.state_color = RED;
+        }
+        None => {}
+    }
+
+    editor.draw(&mut window);
+    loop {
+        match window.wait_event(60_000) {
+            Event::Key(key) => editor.key(key),
+            Event::MouseDown { x, y, button: LEFT_BUTTON } if y >= TEXT_Y && y < H - HINT_H => {
+                let row = (editor.top + ((y - TEXT_Y) / GLYPH_H) as usize).min(editor.row_count - 1);
+                let col = ((x - MARGIN + GLYPH_W / 2) / GLYPH_W).max(0) as usize;
+                editor.cursor = editor.locate(row, col);
+            }
+            _ => continue,
+        }
+        editor.draw(&mut window);
+    }
+}

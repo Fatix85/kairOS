@@ -1,0 +1,1242 @@
+//! The desktop: a window manager driven by the mouse, the keyboard or both.
+//!
+//! One kernel thread owns all window state. It reacts to the mouse, to
+//! keys, to changes in the terminal's text, to programs drawing in their
+//! windows and to the clock; it redraws what changed into the back buffer
+//! and presents it.
+//!
+//! Everything can be done without a mouse: function keys open the menu
+//! and switch, move and close windows, and F12 turns the arrow keys into a
+//! pointer with Space as its button. A bar at the bottom shows the keys
+//! that apply at the moment.
+
+use crate::font::{GLYPH_H, GLYPH_W};
+use crate::gfx::{self, Rect};
+use crate::input::{self, Key};
+use crate::sched::{self, State};
+use crate::util::{self, FmtBuf, Racy};
+use crate::uwin::{self, Event};
+use crate::{console, cpu, heap, memory, mouse, power, process, status, timer, CODENAME, VERSION};
+use alloc::vec::Vec;
+use core::fmt::Write;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+const BAR_H: i32 = 24;
+const HINT_H: i32 = 22;
+const TITLE_H: i32 = 22;
+const SHADOW: i32 = 6;
+const CELL_W: i32 = GLYPH_W as i32;
+const CELL_H: i32 = GLYPH_H as i32;
+const MENU_W: i32 = 196;
+const MENU_ITEM_H: i32 = 24;
+const START_W: i32 = 80;
+const LEFT: u8 = 1;
+const RIGHT: u8 = 2;
+
+// Colors, 0xRRGGBB.
+const DESK_TOP: u32 = 0x0B1020;
+const DESK_BOTTOM: u32 = 0x1A2A52;
+const BAR: u32 = 0x1B2540;
+const BAR_ACTIVE: u32 = 0x2E3E6E;
+const WINDOW: u32 = 0x0E1428;
+const BORDER: u32 = 0x2A3760;
+const BORDER_ACTIVE: u32 = 0x4A5F9E;
+const TITLE: u32 = 0x161E38;
+const TITLE_ACTIVE: u32 = 0x26345E;
+const TEXT: u32 = 0xD7DCE6;
+const DIM: u32 = 0x7A8499;
+const AMBER: u32 = 0xF2A33A;
+const GREEN: u32 = 0x7BD88F;
+const RED: u32 = 0xFF6B6B;
+const CYAN: u32 = 0x5CC8FF;
+const CLOSE_HOT: u32 = 0xC0392B;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Terminal,
+    Monitor,
+    Wash,
+    About,
+    /// A window drawn by a user program; the number is its slot in `uwin`.
+    User(usize),
+}
+
+impl Kind {
+    /// The terminal hosts the shell, so it stays open.
+    fn closable(self) -> bool {
+        self != Kind::Terminal
+    }
+}
+
+struct Window {
+    id: u32,
+    kind: Kind,
+    title: FmtBuf<24>,
+    x: i32,
+    y: i32,
+    client_w: i32,
+    client_h: i32,
+}
+
+impl Window {
+    fn rect(&self) -> Rect {
+        Rect::new(self.x, self.y, self.client_w + 2, self.client_h + TITLE_H + 2)
+    }
+
+    /// The window together with its shadow.
+    fn outer(&self) -> Rect {
+        let r = self.rect();
+        Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW)
+    }
+
+    fn title_rect(&self) -> Rect {
+        Rect::new(self.x + 1, self.y + 1, self.client_w, TITLE_H)
+    }
+
+    fn close_rect(&self) -> Rect {
+        Rect::new(self.x + 1 + self.client_w - TITLE_H - 4, self.y + 1, TITLE_H + 4, TITLE_H)
+    }
+
+    fn client(&self) -> Rect {
+        Rect::new(self.x + 1, self.y + 1 + TITLE_H, self.client_w, self.client_h)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Open(Kind),
+    Run(&'static str),
+    Reboot,
+}
+
+const MENU: [(&str, Action); 12] = [
+    ("Terminal", Action::Open(Kind::Terminal)),
+    ("Files", Action::Run("files")),
+    ("Notes", Action::Run("notes")),
+    ("System Monitor", Action::Open(Kind::Monitor)),
+    ("Calculator", Action::Run("calc")),
+    ("Paint", Action::Run("paint")),
+    ("Mines", Action::Run("mines")),
+    ("Clock", Action::Run("clock")),
+    ("Chat", Action::Run("chat")),
+    ("Frania", Action::Open(Kind::Wash)),
+    ("About", Action::Open(Kind::About)),
+    ("Reboot", Action::Reboot),
+];
+
+/// What the pointer is over, for highlighting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hover {
+    Nothing,
+    Start,
+    Task(u32),
+    Close(u32),
+    Menu(usize),
+}
+
+// --- state shared with interrupt handlers and other threads ------------------
+
+/// Terminal cells changed since the desktop last looked:
+/// (first column, first row, end column, end row).
+static TERMINAL_DIRTY: Racy<Option<(usize, usize, usize, usize)>> = Racy::new(None);
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+pub fn running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+/// Called by the console whenever cells of the terminal change.
+pub fn terminal_changed(col: usize, row: usize, cols: usize, rows: usize) {
+    if !running() {
+        return;
+    }
+    util::without_interrupts(|| {
+        let dirty = TERMINAL_DIRTY.get();
+        let (c1, r1) = (col + cols, row + rows);
+        *dirty = Some(match *dirty {
+            Some((a, b, c, d)) => (a.min(col), b.min(row), c.max(c1), d.max(r1)),
+            None => (col, row, c1, r1),
+        });
+    });
+    sched::notify_all();
+}
+
+/// Keyboard pointer mode: which keys are held right now.
+struct PointerKeys {
+    active: bool,
+    /// Up, down, left, right.
+    arrows: [bool; 4],
+    left: bool,
+    right: bool,
+    slow: bool,
+    changed: bool,
+}
+
+static POINTER_KEYS: Racy<PointerKeys> = Racy::new(PointerKeys {
+    active: false,
+    arrows: [false; 4],
+    left: false,
+    right: false,
+    slow: false,
+    changed: false,
+});
+
+/// Called by the keyboard driver for every key press and release. In
+/// pointer mode the arrows move the pointer, Space and Enter are the left
+/// button, F is the right one. Returns true if the key was taken.
+pub fn pointer_key(extended: bool, key: u8, released: bool, shift: bool) -> bool {
+    let keys = POINTER_KEYS.get();
+    if !running() || !keys.active {
+        return false;
+    }
+    keys.slow = shift;
+    let held = !released;
+    match (extended, key) {
+        (true, 0x48) => keys.arrows[0] = held,
+        (true, 0x50) => keys.arrows[1] = held,
+        (true, 0x4B) => keys.arrows[2] = held,
+        (true, 0x4D) => keys.arrows[3] = held,
+        (false, 0x39) | (_, 0x1C) => keys.left = held,
+        (false, 0x21) => keys.right = held,
+        _ => return false,
+    }
+    keys.changed = true;
+    sched::notify_all();
+    true
+}
+
+// --- the desktop -------------------------------------------------------------
+
+const LOAD_SAMPLES: usize = 64;
+
+struct Desktop {
+    screen: Rect,
+    /// Back to front: the last window is on top and has the focus.
+    windows: Vec<Window>,
+    /// Window ids in the order they were opened, for the task bar.
+    order: Vec<u32>,
+    next_id: u32,
+    pointer: (i32, i32),
+    pointer_moved: bool,
+    /// Buttons held, from the mouse and from the keyboard combined.
+    buttons: u8,
+    mouse_buttons: u8,
+    /// While dragging: pointer offset inside the top window.
+    drag: Option<(i32, i32)>,
+    /// User window that receives mouse events until all buttons are up.
+    capture: Option<u32>,
+    hover: Hover,
+    /// Selected item while the menu is open.
+    menu: Option<usize>,
+    dirty: Vec<Rect>,
+    arrow_hold: i32,
+    last_second: u32,
+    last_monitor: u32,
+    last_spin: u32,
+    spin_phase: usize,
+    /// Processor load history in percent, oldest first.
+    load: Vec<u8>,
+    prev_busy: (u32, u32),
+}
+
+/// (cos, sin) scaled by 256 for 32 steps around a circle.
+const CIRCLE: [(i32, i32); 32] = [
+    (256, 0), (251, 50), (237, 98), (213, 142), (181, 181), (142, 213), (98, 237), (50, 251),
+    (0, 256), (-50, 251), (-98, 237), (-142, 213), (-181, 181), (-213, 142), (-237, 98), (-251, 50),
+    (-256, 0), (-251, -50), (-237, -98), (-213, -142), (-181, -181), (-142, -213), (-98, -237), (-50, -251),
+    (0, -256), (50, -251), (98, -237), (142, -213), (181, -181), (213, -142), (237, -98), (251, -50),
+];
+
+impl Desktop {
+    fn new() -> Desktop {
+        let screen = gfx::screen();
+        let (cols, rows) = console::grid();
+        let mut desktop = Desktop {
+            screen,
+            windows: Vec::new(),
+            order: Vec::new(),
+            next_id: 1,
+            pointer: (screen.w / 2, screen.h / 2),
+            pointer_moved: true,
+            buttons: 0,
+            mouse_buttons: 0,
+            drag: None,
+            capture: None,
+            hover: Hover::Nothing,
+            menu: None,
+            dirty: Vec::new(),
+            arrow_hold: 0,
+            last_second: u32::MAX,
+            last_monitor: 0,
+            last_spin: 0,
+            spin_phase: 0,
+            load: Vec::new(),
+            prev_busy: (0, 0),
+        };
+        let (tw, th) = (cols as i32 * CELL_W, rows as i32 * CELL_H);
+        desktop.open(Kind::Monitor);
+        let y = (screen.h - HINT_H - th - TITLE_H - 18).max(BAR_H + 6);
+        desktop.add_window(Kind::Terminal, "Terminal", 18, y, tw, th);
+        desktop.invalidate(screen);
+        desktop
+    }
+
+    // --- bookkeeping ---------------------------------------------------------
+
+    fn invalidate(&mut self, rect: Rect) {
+        let rect = rect.intersect(&self.screen);
+        if rect.is_empty() || self.dirty.iter().any(|d| d.covers(&rect)) {
+            return;
+        }
+        self.dirty.push(rect);
+        if self.dirty.len() > 8 {
+            let all = self.dirty.iter().fold(Rect::new(0, 0, 0, 0), |acc, r| acc.union(r));
+            self.dirty.clear();
+            self.dirty.push(all);
+        }
+    }
+
+    fn top_bar(&self) -> Rect {
+        Rect::new(0, 0, self.screen.w, BAR_H)
+    }
+
+    fn hint_bar(&self) -> Rect {
+        Rect::new(0, self.screen.h - HINT_H, self.screen.w, HINT_H)
+    }
+
+    fn invalidate_bars(&mut self) {
+        self.invalidate(self.top_bar());
+        self.invalidate(self.hint_bar());
+    }
+
+    fn find(&self, kind: Kind) -> Option<usize> {
+        self.windows.iter().position(|w| w.kind == kind)
+    }
+
+    fn index_of(&self, id: u32) -> Option<usize> {
+        self.windows.iter().position(|w| w.id == id)
+    }
+
+    fn add_window(&mut self, kind: Kind, title: &str, x: i32, y: i32, client_w: i32, client_h: i32) {
+        if let Some(top) = self.windows.last() {
+            self.invalidate(top.outer());
+        }
+        let mut name = FmtBuf::new();
+        let _ = name.write_str(title);
+        let max_y = self.screen.h - HINT_H - TITLE_H;
+        let window = Window {
+            id: self.next_id,
+            kind,
+            title: name,
+            x: x.clamp(0, (self.screen.w - 60).max(0)),
+            y: y.clamp(BAR_H, max_y.max(BAR_H)),
+            client_w,
+            client_h,
+        };
+        self.next_id += 1;
+        self.order.push(window.id);
+        self.invalidate(window.outer());
+        self.windows.push(window);
+        self.invalidate_bars();
+    }
+
+    /// Bring a window to the front. Both it and the window that loses the
+    /// focus need their title bars redrawn.
+    fn raise(&mut self, index: usize) {
+        if index + 1 == self.windows.len() {
+            return;
+        }
+        if let Some(top) = self.windows.last() {
+            self.invalidate(top.outer());
+        }
+        let window = self.windows.remove(index);
+        self.invalidate(window.outer());
+        self.windows.push(window);
+        self.invalidate_bars();
+    }
+
+    fn open(&mut self, kind: Kind) {
+        if let Some(index) = self.find(kind) {
+            self.raise(index);
+            return;
+        }
+        let (title, w, h) = match kind {
+            Kind::Monitor => ("System Monitor", 376, 416),
+            Kind::Wash => ("Frania", 240, 270),
+            Kind::About => ("About", 392, 150),
+            Kind::Terminal | Kind::User(_) => return,
+        };
+        let (x, y) = match kind {
+            Kind::Monitor => (self.screen.w - w - 24, BAR_H + 12),
+            Kind::Wash => (self.screen.w / 2 - 60, BAR_H + 70),
+            _ => ((self.screen.w - w) / 2, (self.screen.h - h) / 3),
+        };
+        self.add_window(kind, title, x, y, w, h);
+    }
+
+    fn close(&mut self, index: usize) {
+        let window = self.windows.remove(index);
+        self.order.retain(|&id| id != window.id);
+        if let Kind::User(slot) = window.kind {
+            // Closing a program's window ends the program.
+            if let Some(info) = uwin::info(slot) {
+                let _ = sched::kill(info.owner);
+            }
+            uwin::remove(slot);
+        }
+        if self.capture == Some(window.id) {
+            self.capture = None;
+        }
+        self.drag = None;
+        self.invalidate(window.outer());
+        if let Some(next) = self.windows.last() {
+            self.invalidate(next.outer());
+        }
+        self.invalidate_bars();
+    }
+
+    fn activate(&mut self, action: Action) {
+        match action {
+            Action::Open(Kind::Terminal) => {
+                if let Some(index) = self.find(Kind::Terminal) {
+                    self.raise(index);
+                }
+            }
+            Action::Open(kind) => self.open(kind),
+            Action::Run(name) => {
+                // The program opens its own window once it runs.
+                let _ = process::launch(name, "");
+            }
+            Action::Reboot => power::reboot(),
+        }
+    }
+
+    /// Keep the window list in step with the windows programs have opened
+    /// and with programs that have ended.
+    fn sync_user_windows(&mut self) {
+        for slot in 0..uwin::MAX_WINDOWS {
+            let info = uwin::info(slot);
+            let index = self.find(Kind::User(slot));
+            match (info, index) {
+                (Some(info), _) if !sched::alive(info.owner) => {
+                    uwin::remove(slot);
+                    if let Some(index) = self.find(Kind::User(slot)) {
+                        self.close(index);
+                    }
+                }
+                (Some(info), None) => {
+                    // Spread new windows over the desktop instead of
+                    // stacking them: positions in sixteenths of the free
+                    // space, used in turn.
+                    const SPOTS: [(i32, i32); 6] = [(1, 1), (9, 2), (5, 8), (14, 9), (12, 0), (0, 10)];
+                    let (sx, sy) = SPOTS[self.next_id as usize % SPOTS.len()];
+                    let (w, h) = (info.width as i32, info.height as i32);
+                    let free_w = (self.screen.w - w - 40).max(0);
+                    let free_h = (self.screen.h - BAR_H - HINT_H - h - TITLE_H - 30).max(0);
+                    self.add_window(
+                        Kind::User(slot),
+                        info.title.as_str(),
+                        20 + free_w * sx / 16,
+                        BAR_H + 10 + free_h * sy / 16,
+                        w,
+                        h,
+                    );
+                }
+                (Some(_), Some(index)) => {
+                    if let Some((x, y, w, h)) = uwin::take_dirty(slot) {
+                        let client = self.windows[index].client();
+                        self.invalidate(Rect::new(client.x + x as i32, client.y + y as i32, w as i32, h as i32));
+                    }
+                }
+                (None, Some(index)) => self.close(index),
+                (None, None) => {}
+            }
+        }
+    }
+
+    // --- geometry of the bars and the menu -----------------------------------
+
+    fn start_rect(&self) -> Rect {
+        Rect::new(0, 0, START_W, BAR_H)
+    }
+
+    fn clock_width(&self) -> i32 {
+        250
+    }
+
+    fn task_rect(&self, position: usize) -> Rect {
+        let available = self.screen.w - START_W - 8 - self.clock_width();
+        let count = self.order.len().max(1) as i32;
+        let width = (available / count - 4).clamp(40, 128);
+        Rect::new(START_W + 8 + position as i32 * (width + 4), 2, width, BAR_H - 4)
+    }
+
+    fn menu_rect(&self) -> Rect {
+        Rect::new(2, BAR_H, MENU_W, MENU.len() as i32 * MENU_ITEM_H + 8)
+    }
+
+    fn menu_item_rect(&self, index: usize) -> Rect {
+        Rect::new(3, BAR_H + 4 + index as i32 * MENU_ITEM_H, MENU_W - 2, MENU_ITEM_H)
+    }
+
+    fn set_menu(&mut self, menu: Option<usize>) {
+        if self.menu != menu {
+            self.menu = menu;
+            let rect = self.menu_rect();
+            self.invalidate(Rect::new(rect.x, rect.y, rect.w + SHADOW, rect.h + SHADOW));
+            self.invalidate_bars();
+        }
+    }
+
+    // --- pointer -------------------------------------------------------------
+
+    /// Mouse packets waiting in the driver.
+    fn handle_mouse(&mut self) {
+        while let Some((dx, dy, buttons)) = mouse::take() {
+            self.mouse_buttons = buttons & (LEFT | RIGHT);
+            let buttons = self.mouse_buttons | self.key_buttons();
+            self.pointer_event(dx, dy, buttons);
+        }
+    }
+
+    fn key_buttons(&self) -> u8 {
+        let keys = POINTER_KEYS.get();
+        if !keys.active {
+            return 0;
+        }
+        (if keys.left { LEFT } else { 0 }) | (if keys.right { RIGHT } else { 0 })
+    }
+
+    /// Arrow keys held in pointer mode move the pointer, slowly at first
+    /// and then faster.
+    fn handle_pointer_keys(&mut self) {
+        let (active, arrows, slow, changed) = util::without_interrupts(|| {
+            let keys = POINTER_KEYS.get();
+            (keys.active, keys.arrows, keys.slow, core::mem::replace(&mut keys.changed, false))
+        });
+        if !active {
+            self.arrow_hold = 0;
+            return;
+        }
+        let any = arrows.iter().any(|&held| held);
+        self.arrow_hold = if any { self.arrow_hold + 1 } else { 0 };
+        let step = if slow { 1 } else { (1 + self.arrow_hold / 4).min(12) };
+        let dx = (arrows[3] as i32 - arrows[2] as i32) * step;
+        let dy = (arrows[1] as i32 - arrows[0] as i32) * step;
+        if any || changed {
+            let buttons = self.mouse_buttons | self.key_buttons();
+            self.pointer_event(dx, dy, buttons);
+        }
+    }
+
+    fn arrows_held(&self) -> bool {
+        let keys = POINTER_KEYS.get();
+        keys.active && keys.arrows.iter().any(|&held| held)
+    }
+
+    fn toggle_pointer_keys(&mut self) {
+        util::without_interrupts(|| {
+            let keys = POINTER_KEYS.get();
+            keys.active = !keys.active;
+            keys.arrows = [false; 4];
+            keys.left = false;
+            keys.right = false;
+        });
+        let buttons = self.mouse_buttons;
+        self.pointer_event(0, 0, buttons);
+        self.pointer_moved = true;
+        self.invalidate_bars();
+    }
+
+    /// The pointer moved or a button changed, whatever the source.
+    fn pointer_event(&mut self, dx: i32, dy: i32, buttons: u8) {
+        let old = self.pointer;
+        self.pointer = (
+            (old.0 + dx).clamp(0, self.screen.w - 1),
+            (old.1 + dy).clamp(0, self.screen.h - 1),
+        );
+        let moved = self.pointer != old;
+        let pressed = buttons & !self.buttons;
+        let released = self.buttons & !buttons;
+        self.buttons = buttons;
+
+        if pressed & LEFT != 0 {
+            self.press();
+        }
+        if buttons & LEFT == 0 {
+            self.drag = None;
+        }
+        if let Some((ox, oy)) = self.drag {
+            self.drag_to(self.pointer.0 - ox, self.pointer.1 - oy);
+        }
+        self.forward_to_program(pressed, released, moved);
+
+        if moved {
+            // Put back what was under the pointer.
+            gfx::present(&gfx::pointer_rect(old.0, old.1));
+            self.pointer_moved = true;
+            self.update_hover();
+        }
+    }
+
+    /// Pass mouse activity on to the program whose window is under the
+    /// pointer (or which holds the buttons).
+    fn forward_to_program(&mut self, pressed: u8, released: u8, moved: bool) {
+        let (px, py) = self.pointer;
+        if pressed != 0 && self.drag.is_none() {
+            let target = self.windows.last().filter(|w| w.client().contains(px, py));
+            if let Some(Window { id, kind: Kind::User(_), .. }) = target {
+                self.capture = Some(*id);
+            }
+        }
+        let target = match self.capture {
+            Some(id) => self.index_of(id),
+            None => self.windows.len().checked_sub(1).filter(|&i| self.windows[i].client().contains(px, py)),
+        };
+        let Some(window) = target.map(|i| &self.windows[i]) else {
+            self.capture = None;
+            return;
+        };
+        let Kind::User(slot) = window.kind else {
+            return;
+        };
+        let client = window.client();
+        // Coordinates are relative to the window's contents and may lie
+        // outside them while a button is held.
+        let (x, y) = ((px - client.x) as u32, (py - client.y) as u32);
+        if pressed != 0 && self.capture.is_some() {
+            uwin::push_event(slot, Event { kind: uwin::EVENT_MOUSE_DOWN, a: x, b: y, c: pressed as u32 });
+        }
+        if moved {
+            uwin::push_event(slot, Event { kind: uwin::EVENT_MOUSE_MOVE, a: x, b: y, c: self.buttons as u32 });
+        }
+        if released != 0 && self.capture.is_some() {
+            uwin::push_event(slot, Event { kind: uwin::EVENT_MOUSE_UP, a: x, b: y, c: released as u32 });
+        }
+        if self.buttons == 0 {
+            self.capture = None;
+        }
+    }
+
+    fn hover_target(&self) -> Hover {
+        let (px, py) = self.pointer;
+        if self.menu.is_some() && self.menu_rect().contains(px, py) {
+            return (0..MENU.len())
+                .find(|&i| self.menu_item_rect(i).contains(px, py))
+                .map_or(Hover::Nothing, Hover::Menu);
+        }
+        if py < BAR_H {
+            if self.start_rect().contains(px, py) {
+                return Hover::Start;
+            }
+            let task = (0..self.order.len()).find(|&i| self.task_rect(i).contains(px, py));
+            return task.map_or(Hover::Nothing, |i| Hover::Task(self.order[i]));
+        }
+        match self.windows.iter().rev().find(|w| w.rect().contains(px, py)) {
+            Some(w) if w.kind.closable() && w.close_rect().contains(px, py) => Hover::Close(w.id),
+            _ => Hover::Nothing,
+        }
+    }
+
+    fn update_hover(&mut self) {
+        let hover = self.hover_target();
+        if hover == self.hover {
+            return;
+        }
+        for target in [self.hover, hover] {
+            match target {
+                Hover::Start | Hover::Task(_) => self.invalidate(self.top_bar()),
+                Hover::Menu(_) => self.invalidate(self.menu_rect()),
+                Hover::Close(id) => {
+                    if let Some(index) = self.index_of(id) {
+                        self.invalidate(self.windows[index].close_rect());
+                    }
+                }
+                Hover::Nothing => {}
+            }
+        }
+        self.hover = hover;
+        if let Hover::Menu(i) = hover {
+            self.menu = self.menu.map(|_| i);
+        }
+    }
+
+    /// Left button went down.
+    fn press(&mut self) {
+        let (px, py) = self.pointer;
+        if self.menu.is_some() {
+            let item = (0..MENU.len()).find(|&i| self.menu_item_rect(i).contains(px, py));
+            let on_start = self.start_rect().contains(px, py);
+            self.set_menu(None);
+            if let Some(i) = item {
+                self.activate(MENU[i].1);
+            }
+            if item.is_some() || on_start {
+                return;
+            }
+        }
+        if py < BAR_H {
+            if self.start_rect().contains(px, py) {
+                self.set_menu(Some(0));
+            } else if let Some(i) = (0..self.order.len()).find(|&i| self.task_rect(i).contains(px, py)) {
+                if let Some(index) = self.index_of(self.order[i]) {
+                    self.raise(index);
+                }
+            }
+            return;
+        }
+        let Some(index) = self.windows.iter().rposition(|w| w.rect().contains(px, py)) else {
+            return;
+        };
+        self.raise(index);
+        let Some(top) = self.windows.last() else {
+            return;
+        };
+        if top.kind.closable() && top.close_rect().contains(px, py) {
+            self.close(self.windows.len() - 1);
+        } else if top.title_rect().contains(px, py) {
+            self.drag = Some((px - top.x, py - top.y));
+        }
+    }
+
+    fn drag_to(&mut self, x: i32, y: i32) {
+        let screen = self.screen;
+        let Some(top) = self.windows.last_mut() else {
+            return;
+        };
+        let before = top.outer();
+        // Keep part of the title bar reachable.
+        top.x = x.clamp(40 - top.client_w, screen.w - 40);
+        top.y = y.clamp(BAR_H, screen.h - HINT_H - TITLE_H);
+        let after = top.outer();
+        if after != before {
+            self.invalidate(before.union(&after));
+        }
+    }
+
+    // --- keyboard ------------------------------------------------------------
+
+    fn handle_keys(&mut self) {
+        while let Some(key) = input::try_pop_raw() {
+            match key {
+                input::F12 => self.toggle_pointer_keys(),
+                input::F1 | input::SUPER => {
+                    let menu = if self.menu.is_some() { None } else { Some(0) };
+                    self.set_menu(menu);
+                }
+                _ if self.menu.is_some() => self.menu_key(key),
+                input::F2 | input::ALT_TAB => {
+                    if self.windows.len() > 1 {
+                        self.raise(0);
+                    }
+                }
+                input::F4 => {
+                    if self.windows.last().is_some_and(|w| w.kind.closable()) {
+                        self.close(self.windows.len() - 1);
+                    }
+                }
+                k if (input::ALT_UP..input::ALT_UP + 4).contains(&k) => {
+                    let (dx, dy) = [(0, -24), (0, 24), (-24, 0), (24, 0)][(k - input::ALT_UP) as usize];
+                    if let Some((x, y)) = self.windows.last().map(|w| (w.x, w.y)) {
+                        self.drag_to(x + dx, y + dy);
+                    }
+                }
+                _ => self.deliver_key(key),
+            }
+        }
+    }
+
+    fn menu_key(&mut self, key: Key) {
+        let Some(selected) = self.menu else {
+            return;
+        };
+        match key {
+            input::UP => self.menu = Some((selected + MENU.len() - 1) % MENU.len()),
+            input::DOWN => self.menu = Some((selected + 1) % MENU.len()),
+            input::ENTER => {
+                self.set_menu(None);
+                self.activate(MENU[selected].1);
+                return;
+            }
+            input::ESC => {
+                self.set_menu(None);
+                return;
+            }
+            _ => return,
+        }
+        self.invalidate(self.menu_rect());
+    }
+
+    /// Give a key to the window that has the focus.
+    fn deliver_key(&mut self, key: Key) {
+        match self.windows.last().map(|w| w.kind) {
+            Some(Kind::Terminal) => {
+                // The shell understands characters and a few editing keys.
+                if key < 0x11_0000 || matches!(key, input::UP | input::DOWN) {
+                    input::push_terminal(key);
+                }
+            }
+            Some(Kind::User(slot)) => {
+                uwin::push_event(slot, Event { kind: uwin::EVENT_KEY, a: key, b: 0, c: 0 });
+            }
+            _ => {}
+        }
+    }
+
+    // --- time ----------------------------------------------------------------
+
+    fn handle_time(&mut self) {
+        let now = timer::ticks();
+        if self.last_second != now / timer::HZ {
+            self.last_second = now / timer::HZ;
+            self.invalidate(Rect::new(self.screen.w - self.clock_width(), 0, self.clock_width(), BAR_H));
+        }
+        if now.wrapping_sub(self.last_monitor) >= timer::HZ / 2 {
+            self.last_monitor = now;
+            self.sample_load();
+            if let Some(i) = self.find(Kind::Monitor) {
+                self.invalidate(self.windows[i].client());
+            }
+        }
+        if now.wrapping_sub(self.last_spin) >= 5 {
+            self.last_spin = now;
+            if let Some(i) = self.find(Kind::Wash) {
+                self.spin_phase = (self.spin_phase + 1) % CIRCLE.len();
+                self.invalidate(self.windows[i].client());
+            }
+        }
+    }
+
+    /// Processor load since the last sample: the share of clock ticks that
+    /// did not go to the idle thread.
+    fn sample_load(&mut self) {
+        let (mut idle, mut total) = (0, 0);
+        sched::list(|t| {
+            total += t.cpu_ticks;
+            if t.name.as_str() == "idle" {
+                idle += t.cpu_ticks;
+            }
+        });
+        let busy = total - idle;
+        let (prev_busy, prev_total) = self.prev_busy;
+        let (d_busy, d_total) = (busy.saturating_sub(prev_busy), total.saturating_sub(prev_total));
+        self.prev_busy = (busy, total);
+        if self.load.len() == LOAD_SAMPLES {
+            self.load.remove(0);
+        }
+        self.load.push((d_busy * 100 / d_total.max(1)).min(100) as u8);
+    }
+
+    fn handle_terminal(&mut self) {
+        let Some((c0, r0, c1, r1)) = util::without_interrupts(|| TERMINAL_DIRTY.get().take()) else {
+            return;
+        };
+        if let Some(i) = self.find(Kind::Terminal) {
+            let client = self.windows[i].client();
+            self.invalidate(Rect::new(
+                client.x + c0 as i32 * CELL_W,
+                client.y + r0 as i32 * CELL_H,
+                (c1 - c0) as i32 * CELL_W,
+                (r1 - r0) as i32 * CELL_H,
+            ));
+        }
+    }
+
+    // --- drawing -------------------------------------------------------------
+
+    /// Redraw everything that changed and show it.
+    fn flush(&mut self) {
+        let dirty = core::mem::take(&mut self.dirty);
+        let pointer = gfx::pointer_rect(self.pointer.0, self.pointer.1);
+        let mut redraw_pointer = core::mem::replace(&mut self.pointer_moved, false);
+        for rect in &dirty {
+            self.compose(rect);
+            gfx::present(rect);
+            redraw_pointer |= !rect.intersect(&pointer).is_empty();
+        }
+        let visible = mouse::present() || POINTER_KEYS.get().active;
+        if redraw_pointer && visible {
+            gfx::draw_pointer(self.pointer.0, self.pointer.1);
+        } else if redraw_pointer {
+            gfx::present(&pointer);
+        }
+    }
+
+    fn compose(&self, clip: &Rect) {
+        // Everything below a window that covers the area is invisible.
+        let first = self.windows.iter().rposition(|w| w.rect().covers(clip));
+        if first.is_none() {
+            self.draw_background(clip);
+        }
+        let top = self.windows.len().saturating_sub(1);
+        for (i, window) in self.windows.iter().enumerate().skip(first.unwrap_or(0)) {
+            self.draw_window(clip, window, i == top);
+        }
+        self.draw_top_bar(clip);
+        self.draw_hint_bar(clip);
+        if self.menu.is_some() {
+            self.draw_menu(clip);
+        }
+    }
+
+    fn draw_background(&self, clip: &Rect) {
+        let area = Rect::new(0, BAR_H, self.screen.w, self.screen.h - BAR_H - HINT_H);
+        gfx::gradient(clip, area, DESK_TOP, DESK_BOTTOM);
+        let mut mark = FmtBuf::<32>::new();
+        let _ = write!(mark, "KairOS {}", VERSION);
+        let x = self.screen.w - gfx::text_width(mark.as_str()) - 14;
+        gfx::text(clip, x, area.bottom() - CELL_H - 8, mark.as_str(), 0x3A4A7A);
+    }
+
+    fn draw_top_bar(&self, clip: &Rect) {
+        let bar = self.top_bar();
+        let clip = clip.intersect(&bar);
+        if clip.is_empty() {
+            return;
+        }
+        gfx::fill(&clip, bar, BAR);
+
+        let start_hot = self.menu.is_some() || self.hover == Hover::Start;
+        if start_hot {
+            gfx::fill(&clip, self.start_rect(), BAR_ACTIVE);
+        }
+        gfx::text(&clip, 16, 4, "KairOS", AMBER);
+
+        let focused = self.windows.last().map(|w| w.id);
+        for (i, &id) in self.order.iter().enumerate() {
+            let Some(window) = self.index_of(id).map(|index| &self.windows[index]) else {
+                continue;
+            };
+            let rect = self.task_rect(i);
+            let active = focused == Some(id);
+            if active || self.hover == Hover::Task(id) {
+                gfx::fill(&clip, rect, BAR_ACTIVE);
+            }
+            if active {
+                gfx::fill(&clip, Rect::new(rect.x, rect.bottom() - 2, rect.w, 2), AMBER);
+            }
+            let room = ((rect.w - 12) / CELL_W).max(1) as usize;
+            let mut label = FmtBuf::<24>::new();
+            for c in window.title.as_str().chars().take(room) {
+                let _ = label.write_char(c);
+            }
+            let text_clip = clip.intersect(&rect);
+            gfx::text(&text_clip, rect.x + 6, 4, label.as_str(), if active { TEXT } else { DIM });
+        }
+
+        let up = timer::uptime_secs();
+        let (h, m, s) = status::clock();
+        let mut text = FmtBuf::<48>::new();
+        let _ = write!(text, "up {}:{:02}:{:02}   {:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60, h, m, s);
+        let x = self.screen.w - gfx::text_width(text.as_str()) - 12;
+        gfx::text(&clip, x, 4, text.as_str(), TEXT);
+        if POINTER_KEYS.get().active {
+            gfx::text(&clip, x - gfx::text_width("KEYS") - 16, 4, "KEYS", AMBER);
+        }
+    }
+
+    /// Key legend at the bottom of the screen.
+    fn draw_hint_bar(&self, clip: &Rect) {
+        let bar = self.hint_bar();
+        let clip = clip.intersect(&bar);
+        if clip.is_empty() {
+            return;
+        }
+        gfx::fill(&clip, bar, BAR);
+        let hints: &[(&str, &str)] = if self.menu.is_some() {
+            &[("Up/Down", "Select"), ("Enter", "Open"), ("Esc", "Close menu")]
+        } else if POINTER_KEYS.get().active {
+            &[
+                ("Arrows", "Move pointer"),
+                ("Shift", "Slow"),
+                ("Space", "Left button"),
+                ("F", "Right button"),
+                ("F12", "Leave pointer mode"),
+            ]
+        } else {
+            &[
+                ("F1", "Menu"),
+                ("F2", "Next window"),
+                ("F4", "Close window"),
+                ("Alt+Arrows", "Move window"),
+                ("F12", "Keyboard pointer"),
+            ]
+        };
+        let mut x = 12;
+        for (key, what) in hints {
+            x = gfx::text(&clip, x, bar.y + 3, key, AMBER) + CELL_W;
+            x = gfx::text(&clip, x, bar.y + 3, what, DIM) + 3 * CELL_W;
+        }
+    }
+
+    fn draw_menu(&self, clip: &Rect) {
+        let menu = self.menu_rect();
+        let clip = clip.intersect(&Rect::new(menu.x, menu.y, menu.w + SHADOW, menu.h + SHADOW));
+        if clip.is_empty() {
+            return;
+        }
+        gfx::shade(&clip, Rect::new(menu.right(), menu.y + SHADOW, SHADOW, menu.h), 150);
+        gfx::shade(&clip, Rect::new(menu.x + SHADOW, menu.bottom(), menu.w - SHADOW, SHADOW), 150);
+        gfx::fill(&clip, menu, TITLE);
+        gfx::outline(&clip, menu, BORDER_ACTIVE);
+        for (i, (label, action)) in MENU.iter().enumerate() {
+            let rect = self.menu_item_rect(i);
+            let selected = self.menu == Some(i);
+            if selected {
+                gfx::fill(&clip, rect, BAR_ACTIVE);
+                gfx::fill(&clip, Rect::new(rect.x, rect.y, 3, rect.h), AMBER);
+            }
+            let color = match action {
+                Action::Reboot => RED,
+                _ if selected => TEXT,
+                _ => DIM,
+            };
+            gfx::text(&clip, rect.x + 14, rect.y + 4, label, color);
+        }
+    }
+
+    fn draw_window(&self, clip: &Rect, window: &Window, focused: bool) {
+        let rect = window.rect();
+        // Shadow: darken whatever lies to the right of and below the window.
+        gfx::shade(clip, Rect::new(rect.right(), rect.y + SHADOW, SHADOW, rect.h), 150);
+        gfx::shade(clip, Rect::new(rect.x + SHADOW, rect.bottom(), rect.w - SHADOW, SHADOW), 150);
+
+        let clip = clip.intersect(&rect);
+        if clip.is_empty() {
+            return;
+        }
+        gfx::outline(&clip, rect, if focused { BORDER_ACTIVE } else { BORDER });
+        let title = window.title_rect();
+        gfx::fill(&clip, title, if focused { TITLE_ACTIVE } else { TITLE });
+        gfx::text(&clip, title.x + 9, title.y + 3, window.title.as_str(), if focused { AMBER } else { DIM });
+        if window.kind.closable() {
+            let close = window.close_rect();
+            let hot = self.hover == Hover::Close(window.id);
+            if hot {
+                gfx::fill(&clip, close, CLOSE_HOT);
+            }
+            let color = if hot { 0xFFFFFF } else if focused { TEXT } else { DIM };
+            gfx::text(&clip, close.x + 9, close.y + 3, "x", color);
+        }
+
+        let client = window.client();
+        let clip = clip.intersect(&client);
+        if clip.is_empty() {
+            return;
+        }
+        match window.kind {
+            Kind::Terminal => draw_terminal(&clip, client, focused),
+            Kind::Monitor => draw_monitor(&clip, client, &self.load),
+            Kind::Wash => draw_wash(&clip, client, self.spin_phase),
+            Kind::About => draw_about(&clip, client),
+            Kind::User(slot) => match uwin::info(slot) {
+                Some(info) => gfx::blit(&clip, client, info.surface as *const u32, info.width as usize),
+                None => gfx::fill(&clip, client, WINDOW),
+            },
+        }
+    }
+}
+
+fn draw_terminal(clip: &Rect, client: Rect, focused: bool) {
+    let (cols, rows) = console::grid();
+    let first_col = ((clip.x - client.x) / CELL_W).max(0) as usize;
+    let first_row = ((clip.y - client.y) / CELL_H).max(0) as usize;
+    let end_col = (((clip.right() - client.x) + CELL_W - 1) / CELL_W).min(cols as i32) as usize;
+    let end_row = (((clip.bottom() - client.y) + CELL_H - 1) / CELL_H).min(rows as i32) as usize;
+    let cursor = console::cursor_cell();
+    for row in first_row..end_row {
+        for col in first_col..end_col {
+            let (glyph, fg, bg) = console::cell(col, row);
+            let (x, y) = (client.x + col as i32 * CELL_W, client.y + row as i32 * CELL_H);
+            gfx::glyph(clip, x, y, glyph, fg, Some(bg));
+            if cursor == Some((col, row)) {
+                gfx::fill(clip, Rect::new(x, y + 13, CELL_W, 2), if focused { AMBER } else { DIM });
+            }
+        }
+    }
+}
+
+/// A horizontal meter: `part` of `whole` filled.
+fn meter(clip: &Rect, x: i32, y: i32, w: i32, part: u32, whole: u32, color: u32) {
+    gfx::fill(clip, Rect::new(x, y, w, 8), BAR);
+    let filled = (w as u64 * part as u64 / whole.max(1) as u64) as i32;
+    gfx::fill(clip, Rect::new(x, y, filled.clamp(0, w), 8), color);
+}
+
+/// "Label ........ value" on one line.
+fn stat_line(clip: &Rect, client: Rect, y: i32, label: &str, value: &str) {
+    gfx::text(clip, client.x + 12, y, label, CYAN);
+    gfx::text(clip, client.right() - 12 - gfx::text_width(value), y, value, TEXT);
+}
+
+fn draw_monitor(clip: &Rect, client: Rect, load: &[u8]) {
+    gfx::fill(clip, client, WINDOW);
+    let x = client.x + 12;
+    let width = client.w - 24;
+    let mut y = client.y + 10;
+    let mut value = FmtBuf::<32>::new();
+
+    // Processor load as a bar chart, newest sample on the right.
+    let _ = write!(value, "{} %", load.last().copied().unwrap_or(0));
+    stat_line(clip, client, y, "Processor", value.as_str());
+    y += 20;
+    let chart = Rect::new(x, y, width, 44);
+    gfx::fill(clip, chart, BAR);
+    let bar_w = (width / LOAD_SAMPLES as i32).max(1);
+    let offset = LOAD_SAMPLES - load.len();
+    for (i, &percent) in load.iter().enumerate() {
+        let h = (percent as i32 * chart.h / 100).max(1);
+        let bx = chart.x + (offset + i) as i32 * bar_w;
+        let color = if percent > 80 { RED } else if percent > 40 { AMBER } else { GREEN };
+        gfx::fill(clip, Rect::new(bx, chart.bottom() - h, bar_w - 1, h), color);
+    }
+    y += chart.h + 12;
+
+    let mem = memory::stats();
+    let used = mem.total_frames - mem.free_frames;
+    value = FmtBuf::new();
+    let _ = write!(value, "{} of {} MB", used / 256, mem.total_frames / 256);
+    stat_line(clip, client, y, "Memory", value.as_str());
+    y += 20;
+    meter(clip, x, y, width, used, mem.total_frames, AMBER);
+    y += 18;
+
+    let h = heap::stats();
+    value = FmtBuf::new();
+    let _ = write!(value, "{} of {} KB", h.used / 1024, heap::HEAP_SIZE / 1024);
+    stat_line(clip, client, y, "Kernel heap", value.as_str());
+    y += 20;
+    meter(clip, x, y, width, h.used as u32, heap::HEAP_SIZE as u32, GREEN);
+    y += 18;
+
+    value = FmtBuf::new();
+    match crate::net::status() {
+        Some(status) => match status.config {
+            Some(config) if status.link => {
+                let _ = write!(value, "{}", config.ip);
+            }
+            _ if !status.link => {
+                let _ = write!(value, "cable unplugged");
+            }
+            _ => {
+                let _ = write!(value, "waiting for an address");
+            }
+        },
+        None => {
+            let _ = write!(value, "no card");
+        }
+    }
+    stat_line(clip, client, y, "Network", value.as_str());
+    y += 24;
+
+    gfx::text(clip, x, y, " ID  NAME        RING    STATE       CPU", CYAN);
+    y += CELL_H + 2;
+    sched::list(|t| {
+        let mut row = FmtBuf::<64>::new();
+        let ms = t.cpu_ticks * (1000 / timer::HZ);
+        let _ = write!(
+            row,
+            "{:>3}  {:<11} {:<7} {:<9} {:>3}.{} s",
+            t.id,
+            t.name.as_str(),
+            if t.user { "user" } else { "kernel" },
+            t.state.name(),
+            ms / 1000,
+            ms % 1000 / 100
+        );
+        let color = match t.state {
+            State::Running => GREEN,
+            _ if t.user => AMBER,
+            _ => TEXT,
+        };
+        gfx::text(clip, x, y, row.as_str(), color);
+        y += CELL_H;
+    });
+}
+
+fn draw_wash(clip: &Rect, client: Rect, phase: usize) {
+    gfx::fill(clip, client, WINDOW);
+    let (cx, cy) = (client.x + client.w / 2, client.y + 112);
+    // Door ring, rim, and the glass.
+    gfx::disc(clip, cx, cy, 92, 0x3A4A7A);
+    gfx::disc(clip, cx, cy, 84, 0x0B1020);
+    gfx::disc(clip, cx, cy, 72, 0x16213E);
+    // Laundry going round.
+    for (i, color) in [AMBER, CYAN, RED, GREEN].into_iter().enumerate() {
+        let (cos, sin) = CIRCLE[(phase + i * 8) % CIRCLE.len()];
+        let radius = 40 + (i as i32 % 2) * 8;
+        gfx::disc(clip, cx + cos * radius / 256, cy + sin * radius / 256, 13, color);
+    }
+    gfx::disc(clip, cx, cy, 5, 0x3A4A7A);
+    let label = "Spin cycle";
+    gfx::text(clip, cx - gfx::text_width(label) / 2, client.y + 222, label, TEXT);
+    let note = "no water involved";
+    gfx::text(clip, cx - gfx::text_width(note) / 2, client.y + 242, note, DIM);
+}
+
+fn draw_about(clip: &Rect, client: Rect) {
+    gfx::fill(clip, client, WINDOW);
+    let x = client.x + 16;
+    let mut y = client.y + 14;
+    let mut line = FmtBuf::<64>::new();
+    let _ = write!(line, "KairOS {} \"{}\"", VERSION, CODENAME);
+    gfx::text(clip, x, y, line.as_str(), AMBER);
+    y += 26;
+    gfx::text(clip, x, y, "An operating system written from scratch.", TEXT);
+    y += 20;
+    gfx::text(clip, x, y, "x86, 32-bit, protected memory, preemptive.", TEXT);
+    y += 26;
+    let info = cpu::info();
+    let name = if info.brand().is_empty() { info.vendor() } else { info.brand() };
+    let mut chip = FmtBuf::<44>::new();
+    let _ = chip.write_str(name);
+    gfx::text(clip, x, y, chip.as_str(), DIM);
+    y += 20;
+    line = FmtBuf::new();
+    let _ = write!(line, "{} MB of memory", memory::stats().usable_kb / 1024);
+    gfx::text(clip, x, y, line.as_str(), DIM);
+}
+
+fn desktop_thread(_: usize) {
+    let mut desktop = Desktop::new();
+    loop {
+        desktop.handle_mouse();
+        desktop.handle_pointer_keys();
+        desktop.handle_keys();
+        desktop.sync_user_windows();
+        desktop.handle_time();
+        desktop.handle_terminal();
+        desktop.flush();
+
+        let work = || {
+            let pending = mouse::pending()
+                || input::raw_pending()
+                || TERMINAL_DIRTY.get().is_some()
+                || uwin::any_dirty()
+                || POINTER_KEYS.get().changed;
+            pending.then_some(())
+        };
+        // While an arrow key is held the pointer keeps moving, so come
+        // back on the very next clock tick.
+        if desktop.arrows_held() {
+            sched::sleep_ticks(1);
+        } else {
+            sched::wait_until_timeout(work, 5);
+        }
+    }
+}
+
+/// Start the desktop. Returns false (and changes nothing) when there is no
+/// graphics mode or not enough memory for the back buffer.
+pub fn start() -> bool {
+    if !gfx::init() {
+        return false;
+    }
+    mouse::init();
+    let screen = gfx::screen();
+    let cols = ((screen.w - 60) / CELL_W).clamp(40, 96) as usize;
+    let rows = ((screen.h - BAR_H - HINT_H - TITLE_H - 56) / CELL_H).clamp(12, 30) as usize;
+    console::enter_window(cols, rows);
+    RUNNING.store(true, Ordering::Relaxed);
+    sched::spawn_kernel("desktop", desktop_thread, 0).is_some()
+}

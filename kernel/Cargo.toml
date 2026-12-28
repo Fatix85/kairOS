@@ -1,0 +1,24 @@
+[package]
+name = "kairos"
+version = "0.8.0"
+edition = "2021"
+authors = ["Mateusz Fatek"]
+license = "MIT"
+repository = "https://github.com/Fatix85/kairOS"
+build = "build.rs"
+
+[[bin]]
+name = "kairos"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
