@@ -5,12 +5,18 @@ bootloader, własne jądro, żadnego kodu z Linuksa, BSD ani Windowsa.
 
 Bieżąca wersja: **0.11 „Frania”** (2026-12-28).
 
+**Natywna obsługa Claude'a:** okno czatu jest częścią systemu i łączy się
+z API Anthropic bezpośrednio, przez własny TLS 1.3 i własny stos TCP/IP — bez
+przeglądarki, bez pośrednika i bez cudzych bibliotek.
+
 Autor: **Mateusz Fatek**. Licencja: MIT (plik `LICENSE`).
 
 Sam system jest w całości po angielsku — polecenia, komunikaty i komentarze
 w kodzie. Po polsku jest tylko ta dokumentacja.
 
-> **In English.** KairOS is a hobby operating system for x86 PCs written from
+> **In English.** KairOS has **native Claude support**: a built-in chat window
+> talks to the Anthropic API directly, over the system's own TLS 1.3 and TCP/IP,
+> with no browser, proxy or third-party library in between. KairOS is a hobby operating system for x86 PCs written from
 > scratch by Mateusz Fatek: its own boot loader, a Rust kernel with
 > preemptive multitasking and protected user programs, a windowed desktop,
 > a TCP/IP stack, TLS 1.3 with its own cryptography, an Intel HD Audio driver
@@ -87,8 +93,8 @@ nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
   szyfrowanie plików hasłem, sejf na hasła, dziennik połączeń sieciowych,
   uruchamianie tylko zatwierdzonych programów (`docs/FUNKCJE-20.md`),
 - ma dźwięk: sterownik Intel HD Audio, odtwarzanie plików WAV,
-- ma okno czatu z modelem językowym przez API (Claude albo dowolny serwer
-  w formacie OpenAI),
+- ma natywną obsługę Claude'a: wbudowane okno czatu, które rozmawia z API
+  Anthropic (albo z dowolnym serwerem w formacie OpenAI),
 - ma aplikacje okienkowe działające poza jądrem: edytor tekstu, menedżer
   plików, kalkulator, Paint, saper, zegar,
 - ma terminal z powłoką (`help` pokazuje polecenia) i monitor systemu,
@@ -283,8 +289,9 @@ Co trzeba wiedzieć:
   okno nie reaguje.
 - Zegar komputera musi pokazywać właściwą datę, inaczej certyfikat serwera
   zostanie uznany za nieważny.
-- Z prawdziwym API czat nie był jeszcze łączony — tylko z serwerem testowym
-  udającym oba formaty (patrz „Znane ograniczenia”).
+- Sprawdzone z prawdziwym API Anthropic 2026-12-28, w emulatorze (model
+  `claude-opus-5-6`). Format OpenAI: tylko z serwerem testowym.
+- KairOS to niezależny projekt hobbystyczny, niezwiązany z firmą Anthropic.
 
 ## Dokumenty
 

@@ -644,7 +644,8 @@ Pierwsza wersja po uwagach z używania systemu, nie z planu.
 
 Z emulatora na Windowsie: `https://example.org/` (HTTP 200)
 i `https://api.anthropic.com/` (HTTP 404, czyli szyfrowane połączenie
-działa). Rozmowy z prawdziwym modelem jeszcze nie było.
+działa), a po wydaniu 0.11 także pierwsza rozmowa z prawdziwym modelem
+(`claude-opus-5-6`) w oknie czatu.
 
 ### Zrobione
 
