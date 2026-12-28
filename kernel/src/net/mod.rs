@@ -13,7 +13,7 @@ pub mod tcp;
 pub mod udp;
 
 use crate::util::{self, Racy};
-use crate::{cpu, interrupts, pci, sched, timer};
+use crate::{cpu, interrupts, pci, sched, timer, usb};
 use alloc::vec;
 use core::fmt;
 
@@ -103,6 +103,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 enum Card {
     E1000(e1000::E1000),
     Rtl8139(rtl8139::Rtl8139),
+    Usb(usb::net::Card),
 }
 
 macro_rules! each_card {
@@ -110,6 +111,7 @@ macro_rules! each_card {
         match $self {
             Card::E1000($card) => $body,
             Card::Rtl8139($card) => $body,
+            Card::Usb($card) => $body,
         }
     };
 }
@@ -119,6 +121,7 @@ impl Card {
         match self {
             Card::E1000(_) => "Intel e1000",
             Card::Rtl8139(_) => "Realtek RTL8139",
+            Card::Usb(card) => card.name(),
         }
     }
 }
@@ -352,8 +355,41 @@ pub fn init() -> Option<&'static str> {
     let name = card()?.name();
     // Without a usable interrupt line the thread still polls on the clock.
     interrupts::set_irq_handler(irq, on_irq);
-    NET.get().thread = sched::spawn_kernel("net", thread, 0)?;
+    start_thread()?;
     Some(name)
+}
+
+fn start_thread() -> Option<()> {
+    if NET.get().thread == 0 {
+        NET.get().thread = sched::spawn_kernel("net", thread, 0)?;
+    }
+    Some(())
+}
+
+pub fn has_card() -> bool {
+    card().is_some()
+}
+
+/// A network adapter was plugged into USB. Only called without a card.
+pub fn attach_usb(mac: Mac) {
+    util::without_interrupts(|| {
+        let net = NET.get();
+        net.mac = mac;
+        net.config = None;
+        net.arp = [None; 16];
+        *CARD.get() = Some(Card::Usb(usb::net::Card));
+        dhcp::set_manual(false);
+    });
+    start_thread();
+    sched::notify_all();
+}
+
+pub fn detach_usb() {
+    util::without_interrupts(|| {
+        *CARD.get() = None;
+        NET.get().config = None;
+    });
+    sched::notify_all();
 }
 
 fn thread(_: usize) {
@@ -361,7 +397,7 @@ fn thread(_: usize) {
     loop {
         let mut handled = 0;
         while handled < 64 {
-            let Some(card) = card() else { return };
+            let Some(card) = card() else { break };
             let Some(length) = util::without_interrupts(|| each_card!(card, c => c.receive(&mut frame))) else {
                 break;
             };
@@ -372,6 +408,12 @@ fn thread(_: usize) {
                 counters.rx_bytes += length as u64;
                 on_frame(&frame[..length]);
             }
+        }
+        if card().is_none() {
+            // Unplugged; what was open still has to time out.
+            tcp::poll();
+            sched::wait_until_timeout(|| card().is_some().then_some(()), 10);
+            continue;
         }
         dhcp::poll();
         tcp::poll();

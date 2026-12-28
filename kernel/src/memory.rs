@@ -147,12 +147,17 @@ pub fn alloc_frame() -> Option<u32> {
 
 /// Allocate `count` neighbouring frames; returns the address of the first.
 pub fn alloc_contiguous(count: usize) -> Option<u32> {
+    alloc_aligned(count, 1)
+}
+
+/// The same, starting at a multiple of `align` frames.
+pub fn alloc_aligned(count: usize, align: usize) -> Option<u32> {
     util::without_interrupts(|| {
         let pmm = PMM.get();
         let is_free = |pmm: &Pmm, frame: usize| pmm.bitmap[frame / 32] & (1 << (frame % 32)) != 0;
         let mut run = 0;
         for frame in 256..MAX_FRAMES {
-            if is_free(pmm, frame) {
+            if is_free(pmm, frame) && (run > 0 || frame % align == 0) {
                 run += 1;
                 if run == count {
                     let first = frame + 1 - count;

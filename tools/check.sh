@@ -167,7 +167,7 @@ uefi "UEFI: with 4 GB of memory"              "Result: 25/25" --mem 4096 test
 # Newer hardware: old timer and interrupt controller switched off, dense
 # screen, screen memory above 4 GB.
 expect "no old timer: processor's own clock"  "Result: 25/25" --machine pit=off --timeout 60 test
-expect "no old timer or controller: keyboard" "layer: de" --machine pit=off,pic=off --timeout 60 --keys "keys de"
+expect "no old timer or controller: keyboard" "letter layer set to de" --machine pit=off,pic=off --timeout 60 --keys "keys de"
 expect "no old timer or controller: programs" "Result: 25/25" --machine pit=off,pic=off --timeout 60 test
 uefi "UEFI: no old timer or controller"       "Result: 25/25" --machine pit=off,pic=off test
 uefi "UEFI: 4K screen, enlarged"              "Result: 25/25" --extra "-vga none -device VGA,vgamem_mb=64,xres=3840,yres=2160" test

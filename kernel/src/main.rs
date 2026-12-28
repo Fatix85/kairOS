@@ -41,6 +41,7 @@ mod syscall;
 mod timer;
 mod tls;
 mod tools;
+mod usb;
 mod util;
 mod uwin;
 mod wm;
@@ -69,6 +70,10 @@ macro_rules! boot_warn {
         kprint!(" ]  ");
         kprintln!($($arg)*);
     }};
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 /// The name in letters eight times the font size: every font pixel becomes
@@ -199,7 +204,19 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
             let m = net::mac();
             boot_ok!("Network: {}, {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", card, m[0], m[1], m[2], m[3], m[4], m[5]);
         }
-        None => boot_warn!("Network: no supported card found"),
+        None => {}
+    }
+    let found = usb::init();
+    if found.controllers > 0 {
+        boot_ok!("USB: {} controller{}, {} ports, {} device{}", found.controllers, plural(found.controllers), found.ports, found.devices, plural(found.devices));
+    }
+    if found.failed > 0 {
+        boot_warn!("USB: {} controller{} did not start", found.failed, plural(found.failed));
+    }
+    match net::status() {
+        Some(status) if found.devices > 0 && status.card.starts_with("USB") => boot_ok!("Network: {}", status.card),
+        Some(_) => {}
+        None => boot_warn!("Network: no supported card found (a telephone sharing its connection over USB works too)"),
     }
     match audio::init() {
         Ok(card) => {

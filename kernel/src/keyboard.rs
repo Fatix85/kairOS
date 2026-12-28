@@ -1,4 +1,5 @@
-//! PS/2 keyboard (also USB keyboards presented as PS/2 by the BIOS).
+//! Keyboard: PS/2 (also USB keyboards presented as PS/2 by the BIOS), and
+//! the meaning of keys for USB keyboards (usb/hid.rs).
 //!
 //! The base layout is US QWERTY. The right Alt key selects a second layer
 //! of national letters; which layer is active is chosen at run time.
@@ -106,8 +107,13 @@ pub fn on_irq() {
         return;
     }
     let extended = core::mem::replace(&mut st.extended, false);
-    let released = code & 0x80 != 0;
-    let key = code & 0x7F;
+    on_key(extended, code & 0x7F, code & 0x80 != 0);
+}
+
+/// One key pressed or released, by its PS/2 scan code. USB keyboards come
+/// in here as well. Interrupts must be off.
+pub fn on_key(extended: bool, key: u8, released: bool) {
+    let st = STATE.get();
 
     // Modifiers first: they must be tracked in every mode.
     match (extended, key) {

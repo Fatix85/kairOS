@@ -525,3 +525,33 @@ pub fn play(args: &str) {
         fail(path, error.text());
     }
 }
+
+/// "usb": what is plugged in. "usb net <protocol>": talk to a network
+/// adapter another way.
+pub fn usb(args: &str) {
+    use crate::usb;
+    let mut words = args.split_whitespace();
+    if let Some("net") = words.next() {
+        if usb::net::prefer(words.next().unwrap_or("")) {
+            usb::request_network_restart();
+            kprintln!("The network adapter is being started again.");
+        } else {
+            kprintln!("Usage: usb net auto | ncm | ecm | rndis");
+        }
+        return;
+    }
+    let mut any = false;
+    usb::controllers(|number, vendor, device, ports, dead| {
+        any = true;
+        let state = if dead { " - stopped answering" } else { "" };
+        kprintln!("Controller {}: {:04x}:{:04x}, {} ports{}", number, vendor, device, ports, state);
+    });
+    if !any {
+        kprintln!("No USB controller of a supported kind (xHCI).");
+        return;
+    }
+    usb::list(|controller, port, speed, (vendor, product), class, name, driver| {
+        kcolor!(CYAN, "  {}:{:<8}", controller, port);
+        kprintln!("{:<9} {:04x}:{:04x}  {:<18} {:<16} {}", speed, vendor, product, class, driver, name);
+    });
+}

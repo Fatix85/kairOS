@@ -458,7 +458,9 @@ fn in_service(cmd_port: u16) -> bool {
     inb(cmd_port) & 0x80 != 0
 }
 
-static IRQ_HANDLERS: Racy<[Option<fn()>; 16]> = Racy::new([None; 16]);
+/// Drivers by line. PCI devices share lines, so each has room for several,
+/// and every driver on a line is told.
+static IRQ_HANDLERS: Racy<[[Option<fn()>; 4]; 16]> = Racy::new([[None; 4]; 16]);
 
 /// Attach a driver to a hardware interrupt line and start listening to it.
 /// Lines with a fixed owner (clock, keyboard, COM1, mouse) are refused.
@@ -469,14 +471,21 @@ pub fn set_irq_handler(irq: u8, handler: fn()) -> bool {
         return false;
     }
     util::without_interrupts(|| {
-        IRQ_HANDLERS.get()[irq as usize] = Some(handler);
+        let handlers = &mut IRQ_HANDLERS.get()[irq as usize];
+        if handlers.iter().flatten().any(|&known| known as usize == handler as usize) {
+            return true;
+        }
+        let Some(free) = handlers.iter_mut().find(|h| h.is_none()) else {
+            return false;
+        };
+        *free = Some(handler);
         if irq < 8 {
             outb(PIC1_DATA, inb(PIC1_DATA) & !(1 << irq));
         } else {
             outb(PIC2_DATA, inb(PIC2_DATA) & !(1 << (irq - 8)));
         }
-    });
-    true
+        true
+    })
 }
 
 pub fn init() {
@@ -527,7 +536,7 @@ extern "C" fn interrupt_dispatch(frame: &mut Frame) {
         }
         34..=43 | 45 | 46 => {
             let irq = frame.int_no - 32;
-            if let Some(handler) = IRQ_HANDLERS.get()[irq as usize] {
+            for handler in IRQ_HANDLERS.get()[irq as usize].into_iter().flatten() {
                 handler();
             }
             end_of_interrupt(irq);

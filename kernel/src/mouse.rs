@@ -72,7 +72,7 @@ pub fn init() -> bool {
         // Default settings, then start reporting movement.
         command(0xF6) && command(0xF4)
     });
-    STATE.get().present = found;
+    STATE.get().present |= found;
     found
 }
 
@@ -115,6 +115,22 @@ pub fn on_byte(byte: u8) {
     st.buttons = flags & 0x07;
     st.pending = true;
     sched::notify_all();
+}
+
+/// Movement reported by a USB mouse: right and down count up. Interrupts
+/// must be off.
+pub fn on_movement(dx: i32, dy: i32, buttons: u8) {
+    let st = STATE.get();
+    st.dx += dx;
+    st.dy += dy;
+    st.buttons = buttons;
+    st.pending = true;
+    sched::notify_all();
+}
+
+/// A mouse that is not on the PS/2 port has been found.
+pub fn set_present() {
+    STATE.get().present = true;
 }
 
 pub fn pending() -> bool {

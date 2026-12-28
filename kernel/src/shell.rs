@@ -122,6 +122,7 @@ fn execute(line: &str) {
         "post" => netcmd::post(args),
         "trust" => netcmd::trust(),
         "pci" => netcmd::pci_list(),
+        "usb" => netcmd::usb(args),
         "snapshot" => tools::snapshot(args),
         "freeze" => tools::freeze(),
         "thaw" => tools::thaw(),
@@ -198,6 +199,7 @@ fn help() {
         ("trust", "list the certificate authorities trusted for HTTPS"),
         ("post <url> <file>", "send a file over HTTP and print the reply"),
         ("pci", "list devices on the PCI bus"),
+        ("usb [net auto|ncm|ecm|rndis]", "list USB devices; how to talk to a network adapter"),
         ("sound [nodes]", "sound card and its outputs; the chip's own description"),
         ("volume <0-100>", "set the loudness"),
         ("beep [Hz] [ms]", "play a tone"),
@@ -876,6 +878,9 @@ fn self_test() {
         seen && unmapped && paging::translate(dir, PROBE).is_none()
     });
     check("paging: map, access, unmap", paging_ok);
+
+    check("usb: reading a device's description", crate::usb::parser_works());
+    check("usb: packing network frames", crate::usb::net::packing_works());
 
     // Threads: three of them count concurrently.
     TEST_COUNTER.store(0, Ordering::Relaxed);
