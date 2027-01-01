@@ -1,415 +1,407 @@
 # KairOS
 
-Własny system operacyjny na komputery PC (x86), pisany od zera: własny
-bootloader, własne jądro, żadnego kodu z Linuksa, BSD ani Windowsa.
+An operating system for x86 PCs, written from scratch: its own boot loader,
+its own kernel, no code from Linux, BSD or Windows.
 
-Bieżąca wersja: **0.12 „Frania”** (2026-12-28).
+Current version: **0.12 "Frania"** (2026-12-28).
 
-**Natywna obsługa Claude'a:** okno czatu jest częścią systemu i łączy się
-z API Anthropic bezpośrednio, przez własny TLS 1.3 i własny stos TCP/IP — bez
-przeglądarki, bez pośrednika i bez cudzych bibliotek.
+**Native Claude support:** the chat window is part of the system and talks to
+the Anthropic API directly, over the system's own TLS 1.3 and its own TCP/IP
+stack - no browser, no proxy, no third-party libraries.
 
-Autor: **Mateusz Fatek**. Licencja: MIT (plik `LICENSE`).
+Author: **Mateusz Fatek**. License: MIT (see `LICENSE`).
 
-Sam system jest w całości po angielsku — polecenia, komunikaty i komentarze
-w kodzie. Po polsku jest tylko ta dokumentacja.
+![A conversation with Claude in the KairOS chat window](docs/chat-claude.png)
 
-> **In English.** KairOS has **native Claude support**: a built-in chat window
-> talks to the Anthropic API directly, over the system's own TLS 1.3 and TCP/IP,
-> with no browser, proxy or third-party library in between. KairOS is a hobby operating system for x86 PCs written from
-> scratch by Mateusz Fatek: its own boot loader, a Rust kernel with
-> preemptive multitasking and protected user programs, a windowed desktop,
-> a TCP/IP stack, TLS 1.3 with its own cryptography, an Intel HD Audio driver
-> and a chat window for language models over their web APIs. It has its own
-> file system, KFS: copy-on-write, a checksum on every block, instant
-> snapshots. No code from Linux, BSD or Windows, and no third-party
-> libraries. Low-level by design: Rust without the standard library plus
-> a little assembly, talking to the hardware directly. Small: about 23,000
-> lines; the kernel with its fourteen built-in programs is about 485 KB and
-> runs in 8 MB of memory. Nothing runs in the background, nothing is sent
-> anywhere unasked. Everything inside the system is in English; the
-> documentation below is in Polish. So far it has been run only in the QEMU
-> emulator (with BIOS and with UEFI firmware), never on real hardware.
-> A ready-to-boot disk image is in
-> `obrazy/`; `docs/demo-0.7.mp4` is a short walkthrough.
+*The first conversation with Claude from inside KairOS, in Polish, on
+28 December 2026 (version 0.11, in an emulator). The question marks stand
+where emoji were; since version 0.12 the system can show them.*
 
-![Rozmowa z Claude'em w oknie czatu KairOS-a](docs/chat-claude.png)
+![The KairOS desktop](docs/screen-apps.png)
 
-*Pierwsza rozmowa z Claude'em z wnętrza KairOS-a, 28 grudnia 2026 (wersja
-0.11, w emulatorze). Znaki zapytania w miejscu emoji zniknęły w wersji 0.12.*
+## What KairOS is
 
-![Pulpit KairOS](docs/screen-apps.png)
+A complete, small operating system written from the first byte of the boot
+sector: not a Linux distribution, not a shell around someone else's system
+and not a clone of an existing one.
 
-## Czym KairOS jest
+- **Everything is its own.** The boot loader, kernel, drivers, file system,
+  network stack, TLS, cryptography, desktop and programs were made in this
+  project. What comes from elsewhere is listed in `NOTICE.md`: the list of
+  public certificate authorities and the shapes of one fallback font.
+- **Its own file system, KFS.** Nothing is overwritten in place
+  (copy-on-write), every block has a checksum, and a snapshot of the whole
+  disk takes a fraction of a second and costs nothing. It is not compatible
+  with FAT, NTFS or ext, and does not try to be.
+- **Its own formats.** The boot protocol, the program format (KXP) and the
+  system calls were designed for this system, not inherited.
+- **Low-level.** Rust without the standard library plus as little assembly
+  as possible; the kernel talks to the hardware directly.
+- **No ballast.** No background services, telemetry, store, cloud accounts,
+  advertisements or updates nobody asked for. What runs after start-up is
+  what the `threads` command shows: a handful of threads. The system sends
+  nothing to the network on its own account beyond asking for an address,
+  and every request a program makes is logged (`net log`).
+- **Small.** About 23,000 lines of code. The kernel with its fourteen
+  built-in programs takes about 485 KB; the whole disk image is 16 MB, most
+  of it empty. A Pentium-class processor and 8 MB of memory are enough.
+- **Private by design.** Checksums on data, file encryption, a password
+  vault, a network switch and running only approved programs are parts of
+  the system, not add-ons (`docs/FEATURES.md`).
 
-To kompletny, mały system operacyjny napisany od pierwszego bajtu sektora
-startowego: nie dystrybucja Linuksa, nie nakładka na cudzy system i nie klon
-żadnego z istniejących.
+What it is not: a system for everyday work. So far it has run only in the
+QEMU emulator. It does not run Windows or Linux programs and has neither
+a web browser nor Wi-Fi. Nobody has measured its speed on real hardware yet.
+The full list of gaps is under "Known limitations" below.
 
-- **Wszystko własne.** Bootloader, jądro, sterowniki, system plików, stos
-  sieciowy, TLS, kryptografia, pulpit i programy powstały w tym projekcie.
-  Jedyne zapożyczenie to lista publicznych urzędów certyfikacji (`NOTICE.md`).
-- **Własny system plików, KFS.** Niczego nie nadpisuje w miejscu
-  (copy-on-write), każdy blok ma sumę kontrolną, a migawka całego dysku
-  powstaje w ułamku sekundy i nic nie kosztuje. Nie jest zgodny z FAT, NTFS
-  ani ext — i nie próbuje być.
-- **Własne formaty.** Protokół startu, format programów (KXP) i wywołania
-  systemowe są zaprojektowane dla tego systemu, nie odziedziczone.
-- **Niskopoziomowy.** Rust bez biblioteki standardowej plus niezbędne
-  minimum asemblera; jądro rozmawia ze sprzętem bezpośrednio, bez warstw
-  pośrednich i bez cudzych bibliotek.
-- **Bez balastu.** Nie ma usług w tle, telemetrii, sklepu, kont w chmurze,
-  reklam ani aktualizacji, o które nikt nie prosił. Po starcie działa to,
-  co widać w poleceniu `threads` — kilka wątków. Do sieci system nie wysyła
-  niczego sam z siebie, a każde żądanie programu trafia do dziennika (`net log`).
-- **Mały.** Około 23 tysięcy wierszy kodu. Jądro razem z czternastoma
-  wbudowanymi programami to ok. 485 KB; cały obraz dysku ma 16 MB, z czego
-  większość jest pusta. Wystarcza mu procesor klasy Pentium i 8 MB pamięci.
-- **Prywatny z założenia.** Sumy kontrolne danych, szyfrowanie plików,
-  sejf na hasła, wyłącznik sieci i uruchamianie tylko zatwierdzonych
-  programów są częścią systemu, a nie dodatkami (`docs/FUNKCJE-20.md`).
+## What version 0.12 can do
 
-Czym nie jest: systemem do codziennej pracy. Działa dotąd wyłącznie
-w emulatorze QEMU, nie uruchomi programów z Windowsa ani Linuksa, nie ma
-przeglądarki ani Wi-Fi. Jego szybkości na prawdziwym sprzęcie nikt jeszcze
-nie mierzył. Pełna lista braków: „Znane ograniczenia” niżej.
+- starts from a disk or a USB stick through its own two-stage boot loader
+  (BIOS) or its own UEFI loader (newer computers),
+- protects memory: paging, a separate address space for every program,
+- runs many threads at once, switching between them every 20 ms,
+- runs user programs in ring 3; a fault in a program ends only that program,
+- has a desktop that works with a mouse, with the keyboard alone, or both:
+  a menu, a task bar, windows that move, resize and fill the screen, and a
+  legend of keys at the bottom,
+- has its own file system: files survive a restart, and every read is
+  checked against a checksum,
+- has a network: its own TCP/IP stack, an address from DHCP, names from DNS,
+  fetching and sending files over HTTP (Intel e1000 and Realtek RTL8139
+  cards, USB adapters, and telephones sharing their connection by cable),
+- supports USB (xHCI): keyboards, mice, hubs, sticks and network adapters,
+  plugged in and out while running,
+- shows pictures up to 3840x2400 and enlarges them on dense screens,
+- has encrypted connections: its own TLS 1.3 with its own cryptography,
+  checking the server's certificate (`https://`),
+- looks after data: snapshots of the whole disk, a frozen session, a disk
+  check, file encryption, a password vault, a log of network connections,
+  only approved programs (`docs/FEATURES.md`),
+- has sound: an Intel HD Audio driver, playing WAV files,
+- has native Claude support: a built-in chat window that talks to the
+  Anthropic API (or to any server using the OpenAI format) and keeps the
+  conversations,
+- has windowed applications that run outside the kernel: a text editor,
+  a file manager, a calculator, Paint, Mines, a clock,
+- has a terminal with a scrollable history and a shell (`help` lists the
+  commands), and a system monitor,
+- when the kernel fails, shows a readable screen, even after a stack
+  overflow.
 
-## Co potrafi wersja 0.12
+Requirements: a Pentium-class processor or newer and 8 MB of memory
+(comfortable from 32 MB).
 
-- startuje z dysku lub pendrive'a przez własny dwuetapowy bootloader (BIOS)
-  albo przez własny program startowy UEFI (nowsze komputery),
-- chroni pamięć: stronicowanie, osobna przestrzeń adresowa dla każdego programu,
-- wykonuje wiele wątków naraz, z wywłaszczaniem co 20 ms,
-- uruchamia programy użytkownika w pierścieniu 3; błąd programu kończy tylko
-  ten program, system działa dalej,
-- ma pulpit obsługiwany myszą, samą klawiaturą albo jednym i drugim:
-  menu, pasek zadań, przesuwane okna, legenda klawiszy na dole ekranu,
-- ma własny system plików na dysku: pliki przetrwają restart, a każdy odczyt
-  jest sprawdzany sumą kontrolną,
-- ma sieć: własny stos TCP/IP, adres z DHCP, nazwy przez DNS, pobieranie
-  i wysyłanie plików po HTTP (karty Intel e1000 i Realtek RTL8139,
-  przejściówki USB i telefony udostępniające Internet po kablu),
-- obsługuje USB (xHCI): klawiatury, myszy, huby, pendrive'y i sieć,
-  z podłączaniem w trakcie pracy,
-- wyświetla obraz do 3840×2400 i powiększa go na gęstych ekranach,
-- ma połączenia szyfrowane: własny TLS 1.3 z własną kryptografią i ze
-  sprawdzaniem certyfikatu serwera (`https://`),
-- pilnuje danych: migawki całego dysku, zamrożenie sesji, przegląd dysku,
-  szyfrowanie plików hasłem, sejf na hasła, dziennik połączeń sieciowych,
-  uruchamianie tylko zatwierdzonych programów (`docs/FUNKCJE-20.md`),
-- ma dźwięk: sterownik Intel HD Audio, odtwarzanie plików WAV,
-- ma natywną obsługę Claude'a: wbudowane okno czatu, które rozmawia z API
-  Anthropic (albo z dowolnym serwerem w formacie OpenAI),
-- ma aplikacje okienkowe działające poza jądrem: edytor tekstu, menedżer
-  plików, kalkulator, Paint, saper, zegar,
-- ma terminal z powłoką (`help` pokazuje polecenia) i monitor systemu,
-- przy awarii jądra pokazuje czytelny ekran, także po przepełnieniu stosu.
+## Running it
 
-Jądro razem z programami to ok. 485 KB. Wymagania: procesor klasy Pentium
-lub nowszy, 8 MB RAM (wygodnie od 32 MB).
+Ready-made images are in `images/`:
 
-## Uruchamianie
-
-Gotowe obrazy leżą w folderze `obrazy/`:
-
-| Plik | Do czego |
+| File | For |
 |---|---|
-| `kairos-0.12-frania.img` | obraz podstawowy (pulpit) |
-| `kairos-0.12-frania-text.img` | wariant awaryjny, zawsze tryb tekstowy 80x25 |
-| `kairos-0.12-frania-uefi.img` | dla komputerów z samym UEFI (bez trybu Legacy); pliki na drugiej partycji pendrive'a |
+| `kairos-0.12-frania.img` | the basic image (desktop) |
+| `kairos-0.12-frania-text.img` | fallback, always in 80x25 text mode |
+| `kairos-0.12-frania-uefi.img` | computers with UEFI only (no Legacy mode); files live on the stick's second partition |
 
-### W emulatorze (bez ryzyka, na zwykłym Windowsie)
+### In an emulator (no risk, on ordinary Windows)
 
-1. Zainstaluj QEMU: <https://www.qemu.org/download/#windows>.
-2. Uruchom `uruchom-w-qemu.bat` z głównego folderu projektu.
-3. Kliknij w okno emulatora, żeby przejął mysz (Ctrl+Alt+G ją zwalnia).
+1. Install QEMU: <https://www.qemu.org/download/#windows>.
+2. Run `run-in-qemu.bat` from the project's main folder.
+3. Click the emulator's window so that it takes the mouse (Ctrl+Alt+G
+   releases it).
 
-Przy pierwszym uruchomieniu powstaje `obrazy\moj-kairos.img` — Twój własny
-dysk. Pliki i ustawienia (także klucz API) zostają na nim na stałe; nowa
-wersja systemu wymienia tylko sam system. Żeby zacząć od zera, skasuj ten
-plik. Git go pomija; nikomu go nie dawaj, jeśli jest na nim klucz.
+The first run creates `images\my-kairos.img` - your own disk. Files and
+settings, the API key included, stay on it; a new version of the system
+replaces only the system itself. To start from nothing, delete that file.
+Git ignores it; do not give it to anyone while there is a key on it.
 
-- Okno emulatora można rozciągać; Ctrl+Alt+F włącza pełny ekran.
-- Obraz ma 1920×1080. Inny rozmiar: `screen 2560x1440` i `reboot`.
-- `wklej-do-kairosa.bat` wpisuje schowek Windowsa do aktywnego okna
-  KairOS-a.
+- The emulator's window can be resized; Ctrl+Alt+F switches full screen.
+- The picture is 1920x1080. For another size: `screen 2560x1440`, then
+  `reboot`.
+- `paste-into-kairos.bat` types the Windows clipboard into the active
+  KairOS window.
 
-### Na prawdziwym komputerze
+On Linux: `qemu-system-i386 -drive format=raw,file=images/kairos-0.12-frania.img -m 256`.
 
-1. Wgraj `kairos-0.12-frania.img` na pendrive programem Rufus (tryb „obraz DD”)
-   albo balenaEtcher. **Pendrive zostanie w całości nadpisany.**
-2. W ustawieniach BIOS-u komputera testowego włącz start z USB w trybie
-   Legacy/CSM (nie czysty UEFI) oraz „USB Legacy Support” dla klawiatury i myszy.
-3. Uruchom komputer z pendrive'a.
+### On a real computer
 
-Komputer bez trybu Legacy (większość od ok. 2020 r.): wgraj tak samo
-`kairos-0.12-frania-uefi.img`, w ustawieniach UEFI wyłącz Secure Boot
-i uruchom z pendrive'a. Dokładna instrukcja, z tabelą „co widać — co to
-znaczy”: `docs/PROBA-NA-LAPTOPIE.md`.
+1. Write `kairos-0.12-frania.img` to a USB stick with Rufus ("DD image" mode)
+   or balenaEtcher. **The whole stick is overwritten.**
+2. In the BIOS settings of the test computer, allow starting from USB in
+   Legacy/CSM mode (not pure UEFI) and "USB Legacy Support" for the keyboard
+   and mouse.
+3. Start the computer from the stick.
 
-Przytrzymanie klawisza Shift podczas startu wymusza tryb tekstowy —
-przydatne, gdy ekran po starcie zostaje czarny.
+For a computer without Legacy mode (most since about 2020), write
+`kairos-0.12-frania-uefi.img` in the same way, switch off Secure Boot in the
+UEFI settings and start from the stick. `docs/LAPTOP-TRIAL.md` has detailed
+instructions with a table of what may be seen and what it means.
 
-KairOS zapisuje wyłącznie we własnym systemie plików, i tylko wtedy, gdy
-znajdzie go na dysku IDE albo na pendrivie (kontroler xHCI). Innych dysków
-nie dotyka. Gdy pendrive'a nie dosięga, pracuje na kopii plików w pamięci
-(start przez UEFI) albo z samymi programami wbudowanymi (start przez BIOS).
+Holding Shift during start-up forces text mode - useful when the screen stays
+black (BIOS only).
 
-## Obsługa pulpitu
+KairOS writes only to its own file system, and only when it finds one on an
+IDE disk or a USB stick (on an xHCI controller). It does not touch other
+disks. When it cannot reach the stick, it works on a copy of the files in
+memory (started by UEFI) or with the built-in programs alone (started by
+a BIOS).
 
-| Klawisz | Co robi |
+## Using the desktop
+
+| Key | What it does |
 |---|---|
-| F1 | menu (strzałki wybierają, Enter otwiera, Esc zamyka) |
-| F2 | następne okno |
-| F4 | zamknij okno (razem z programem) |
-| F11 | okno na cały pulpit i z powrotem |
-| Alt + strzałki | przesuń okno |
-| Page Up, Page Down, Home | przewijanie terminala i czatu |
-| F12 | wskaźnik z klawiatury: strzałki ruszają kursorem (Shift zwalnia), Spacja = lewy przycisk, F = prawy; przytrzymana Spacja przeciąga |
+| F1 | menu (arrows choose, Enter opens, Esc closes) |
+| F2 | next window |
+| F4 | close the window (and its program) |
+| F11 | fill the desktop with the window, and back |
+| Alt + arrows | move the window |
+| Page Up, Page Down, Home | scroll the terminal and the chat |
+| F12 | pointer from the keyboard: arrows move it (Shift slows it down), Space = left button, F = right; holding Space drags |
 
-Myszą: rozmiar okna zmienia się, ciągnąc jego prawą lub dolną krawędź
-(terminal, Chat, Notes); podwójne kliknięcie paska tytułu albo przycisk obok
-krzyżyka powiększa okno na cały pulpit (programy o stałym rozmiarze są wtedy
-powiększane w całości). Kółko i suwak przewijają. Okna otwiera się z menu „KairOS”, przełącza na pasku u góry, przesuwa
-za pasek tytułu, zamyka krzyżykiem. Klawisze trafiają do aktywnego okna.
-Legenda klawiszy jest zawsze widoczna na dole ekranu.
+With the mouse: open windows from the "KairOS" menu, switch between them on
+the bar at the top, move them by the title bar, close them with the cross.
+Drag the right or lower edge to change the size (terminal, Chat, Notes). A
+double click on the title bar, or the button next to the cross, makes a window
+fill the desktop; programs of a fixed size are then enlarged as a whole. The
+wheel and the scroll bars scroll. Keys go to the active window.
 
-| Program | Mysz | Klawiatura |
+| Program | Mouse | Keyboard |
 |---|---|---|
-| Notes | kliknięcie ustawia kursor | pisanie, strzałki, F5 zapisuje |
-| Files | kliknięcie wybiera, drugie otwiera | strzałki, Enter, Backspace (w górę), `d` usuwa, `n` nowy folder |
-| Calculator | przyciski | cyfry, `+ - * /`, Enter, Backspace, Esc |
-| Paint | rysowanie z wciśniętym przyciskiem, przycisk Save | `1`–`8` kolor, `[` `]` pędzel, `c` czyści, `s` zapisuje |
-| Mines | lewy odkrywa, prawy stawia flagę | strzałki, Spacja, `f`, `n` nowa gra |
-| Clock | — | — |
+| Chat | Settings, History and New at the top | F3, F5, F6; Enter sends |
+| Notes | a click places the cursor | typing, arrows, F5 saves |
+| Files | a click selects, another opens | arrows, Enter, Backspace (up), `d` deletes, `n` new folder |
+| Calculator | buttons | digits, `+ - * /`, Enter, Backspace, Esc |
+| Paint | draw with the button held, Save button | `1`-`8` color, `[` `]` brush, `c` clears, `s` saves |
+| Mines | left uncovers, right places a flag | arrows, Space, `f`, `n` new game |
+| Clock | - | - |
 
-## Polecenia terminala
+Letters with accents are typed with Alt. The Polish layer is on by default
+(Alt+L gives ł); `keys de` and `keys us` change or switch it off. The font
+covers Polish, Czech, Slovak, Romanian, Hungarian, Scandinavian and Western
+European letters, typographic and mathematical signs, and about 50 color
+emoji drawn for this system.
 
-| Polecenie | Co robi |
+## Terminal commands
+
+| Command | What it does |
 |---|---|
-| `help` | lista poleceń |
-| `system`, `memory`, `threads` | stan systemu |
-| `ls`, `cat`, `write`, `mkdir`, `rm`, `cp` | pliki |
-| `disk`, `disk grow` | rozmiar i wolne miejsce; rozciągnięcie systemu plików na cały dysk |
-| `mkfile <plik> <MB>`, `sum <plik>` | plik testowy o zadanym rozmiarze; rozmiar i suma CRC-32 pliku |
-| `programs` | lista programów (wbudowane i z dysku) |
-| `notes /home/plik.txt` | edytor z podanym plikiem |
-| `hello`, `counter` | zwykłe programy tekstowe |
-| `files`, `calc`, `paint`, `mines`, `clock` | programy okienkowe (także z menu) |
-| `bg counter` | program w tle |
-| `spin`, potem Ctrl+C | program, który sam nie odda procesora |
-| `poke`, `peek`, `priv`, `deep` | programy atakujące system — każdy zostaje zatrzymany |
-| `snapshot`, `snapshot list`, `snapshot restore n`, `snapshot drop n` | migawka wszystkich plików; lista; powrót; usunięcie. Stare wersje: `/.snapshots/n/…` |
-| `freeze`, `thaw` | nic nie zostaje po restarcie, dopóki nie odmrozisz |
-| `scrub` | sprawdzenie każdego bloku dysku z jego sumą kontrolną |
-| `hash <plik>`, `dupes [katalog]` | odcisk SHA-256; pliki o identycznej zawartości |
-| `seal <plik>`, `unseal <plik>.sealed` | zaszyfrowanie pliku hasłem; odszyfrowanie |
-| `vault`, `vault add/new/show/remove <nazwa>` | sejf na hasła i klucze |
-| `approve <program>` | zgoda na uruchamianie programu spoza systemu |
-| `net log`, `net off`, `net on` | co wyszło do sieci; odcięcie całego ruchu |
-| `net` | karta sieciowa, adres, sąsiedzi; `net dhcp`, `net static …`, `net dns …` |
-| `ping <host>`, `resolve <nazwa>` | czy host odpowiada; adres dla nazwy |
-| `fetch <url> [plik]` | pobranie dokumentu po HTTP lub HTTPS: na ekran albo do pliku |
-| `trust` | lista urzędów certyfikacji, którym system ufa |
-| `append <plik> <tekst>` | dopisanie wiersza na końcu pliku |
-| `chat` | okno rozmowy z modelem (także z menu) |
-| `post <url> <plik>` | wysłanie pliku po HTTP |
-| `sound`, `volume <0-100>` | karta dźwiękowa i jej wyjścia; głośność (domyślnie 30%) |
-| `beep [Hz] [ms]`, `play <plik.wav>` | ton próbny; odtworzenie pliku WAV (16 bitów, 44,1 lub 48 kHz) |
-| `usb` | urządzenia USB; `usb net rndis`, `ncm`, `ecm`, `auto`: jak rozmawiać z telefonem lub przejściówką |
-| `pci` | lista urządzeń na magistrali PCI (przyda się przy doborze laptopa) |
-| `keys us` | wyłącza polskie litery pod Altem (`keys pl` włącza; tak jest domyślnie) |
-| `test` | autotest jądra |
-| `panic stack` | celowa awaria jądra |
+| `help` | list of commands |
+| `system`, `memory`, `threads` | state of the system |
+| `ls`, `cat`, `write`, `mkdir`, `rm`, `cp` | files |
+| `append <file> <text>` | add a line to the end of a file |
+| `disk`, `disk grow` | size and free space; stretch the file system over the whole disk |
+| `mkfile <file> <MB>`, `sum <file>` | test file of a given size; size and CRC-32 of a file |
+| `programs` | list of programs (built-in and on the disk) |
+| `notes /home/file.txt` | the editor with a given file |
+| `hello`, `counter` | plain text programs |
+| `chat`, `files`, `calc`, `paint`, `mines`, `clock` | programs with windows (also in the menu) |
+| `bg counter` | a program in the background |
+| `spin`, then Ctrl+C | a program that never gives the processor back by itself |
+| `poke`, `peek`, `priv`, `deep` | programs that attack the system - each is stopped |
+| `snapshot`, `snapshot list`, `snapshot restore n`, `snapshot drop n` | snapshot of all files; list; return to one; remove one. Old versions: `/.snapshots/n/...` |
+| `freeze`, `thaw` | nothing survives a restart until thawed |
+| `scrub` | check every block of the disk against its checksum |
+| `hash <file>`, `dupes [folder]` | SHA-256 fingerprint; files with identical contents |
+| `seal <file>`, `unseal <file>.sealed` | encrypt a file with a passphrase; decrypt it |
+| `vault`, `vault add/new/show/remove <name>` | vault for passwords and keys |
+| `approve <program>` | allow a program that did not come with the system |
+| `net` | network card, address, neighbors; `net dhcp`, `net static ...`, `net dns ...` |
+| `net log`, `net off`, `net on` | what went out to the network; cutting off all traffic |
+| `ping <host>`, `resolve <name>` | does a host answer; the address for a name |
+| `fetch <url> [file]` | fetch a document over HTTP or HTTPS, to the screen or a file |
+| `post <url> <file>` | send a file over HTTP |
+| `trust` | certificate authorities the system trusts |
+| `sound`, `volume <0-100>` | sound card and its outputs; volume (30% by default) |
+| `beep [Hz] [ms]`, `play <file.wav>` | test tone; play a WAV file (16 bits, 44.1 or 48 kHz) |
+| `screen [<width>x<height>]` | size of the picture, in emulators |
+| `usb` | USB devices; `usb net rndis`, `ncm`, `ecm`, `auto`: how to talk to a telephone or adapter |
+| `pci` | devices on the PCI bus |
+| `keys [us\|de\|pl]` | letters under the Alt key |
+| `test` | kernel self-test |
+| `panic stack` | a deliberate kernel failure |
 
-## Duże pliki i większy dysk
+## Large files and larger disks
 
-Plik może mieć do ok. 500 GB; ograniczeniem jest dysk, nie system plików.
-Obraz ma tylko 16 MB, żeby szybko się budował i kopiował. Na większym
-nośniku system plików powiększa się poleceniem `disk grow` — bez utraty
-danych, w ułamku sekundy.
+A file can be up to about 500 GB; the limit is the disk, not the file system.
+The image is only 16 MB so that it builds and copies quickly. On a larger
+medium `disk grow` enlarges the file system in a fraction of a second, without
+losing data.
 
-W emulatorze większy dysk robi się, wydłużając plik obrazu, np. do 2 GB:
-
-```
-qemu-img resize -f raw obrazy\kairos-0.12-frania.img 2G
-```
-
-a potem w terminalu KairOS-a: `disk grow`.
-
-## Sieć
-
-W emulatorze sieć działa od razu: QEMU daje systemowi kartę Intel e1000
-i wypuszcza go do Internetu przez Windowsa. Po kilku sekundach od startu
-`net` pokaże adres 10.0.2.15, a `fetch https://example.org/` powinien pobrać
-stronę (sprawdzone 2026-12-28).
-
-Na prawdziwym komputerze potrzebna jest karta przewodowa Intel z rodziny
-8254x (e1000) albo Realtek RTL8139 i kabel do routera, przejściówka
-Ethernet na USB, albo telefon z Androidem na kablu z włączonym
-udostępnianiem Internetu przez USB. Wi-Fi nie ma.
-
-### Połączenia szyfrowane
-
-`https://` działa przez własną implementację TLS 1.3. System sprawdza, czy
-certyfikat serwera jest wystawiony na tę nazwę, czy jest ważny w dniu
-połączenia (według zegara komputera) i czy łańcuch podpisów prowadzi do
-jednego z urzędów w `/etc/trust` (116 urzędów z listy Mozilli; pokazuje je
-`trust`). Jeśli którykolwiek warunek nie jest spełniony, połączenia nie ma.
-
-Obsługiwany jest jeden zestaw: wymiana kluczy X25519, szyfr
-ChaCha20-Poly1305, certyfikaty z kluczami ECDSA (P-256, P-384) lub RSA
-(2048–4096 bitów). Serwer, który nie zna TLS 1.3 albo tego szyfru, zostanie
-odrzucony z komunikatem, który to mówi.
-
-## Czat z modelem
-
-Menu → Chat (albo `chat` w terminalu). Za pierwszym razem otwiera się strona
-ustawień: usługa, model, klucz API, adres. Enter zapisuje; ustawienia
-zostają na stałe i wraca się do nich klawiszem F3. Na ekranie widać tylko
-początek i koniec klucza.
-
-Rozmowy zostają: każda jest plikiem w `/home/chats`. F5 pokazuje ich listę
-(Enter otwiera i pozwala rozmawiać dalej, dwa razy Delete usuwa), F6 zaczyna
-nową. Pliki nie są szyfrowane; zapisywanie wyłącza się w ustawieniach.
-
-Czcionka ma polskie, czeskie, słowackie, rumuńskie i zachodnie litery, znaki
-typograficzne i matematyczne oraz ok. 50 własnych, kolorowych emoji.
-
-Długiego klucza nie trzeba przepisywać. W emulatorze: skopiuj go w Windowsie,
-w oknie czatu wybierz pole „API key” i kliknij dwukrotnie
-`wklej-do-kairosa.bat`.
-
-Klucz API bierze się z konsoli dewelopera Anthropic (console.anthropic.com);
-jest rozliczany osobno od abonamentu aplikacji Claude. Strzałki w lewo
-i w prawo w polu „Model” podsuwają typowe nazwy; można wpisać inną.
-
-Dla innego serwera, który mówi formatem OpenAI (np. Hugging Face albo własny
-serwer w sieci lokalnej), przełącz pole „Service” i wpisz adres kończący się
-na `/v1/chat/completions`.
-
-Ustawienia leżą w `/etc/chat.conf`. Dwa można dopisać tylko tam: `max_tokens=…` (domyślnie 1024) i `system=…` (instrukcja dla
-modelu). W oknie: Enter wysyła, strzałki w górę i w dół przewijają rozmowę.
-
-Co trzeba wiedzieć:
-
-- Klucz zapisany w systemie trafia do pliku obrazu (lub na pendrive).
-  Takiego obrazu nie wolno nikomu dawać ani wysyłać do repozytorium.
-- Klucz leży w pliku otwartym tekstem i każdy program w systemie może go
-  przeczytać (uprawnień do plików jeszcze nie ma).
-- Odpowiedź pojawia się w całości, nie słowo po słowie; w czasie czekania
-  okno nie reaguje.
-- Zegar komputera musi pokazywać właściwą datę, inaczej certyfikat serwera
-  zostanie uznany za nieważny.
-- Sprawdzone z prawdziwym API Anthropic 2026-12-28, w emulatorze (model
-  `claude-opus-5-6`). Format OpenAI: tylko z serwerem testowym.
-- KairOS to niezależny projekt hobbystyczny, niezwiązany z firmą Anthropic.
-
-## Dokumenty
-
-- `docs/INTERNET.md` — kroki do Internetu na prawdziwym laptopie (UEFI, USB,
-  sieć przez telefon, Wi-Fi) i ich stan.
-- `docs/PROBA-NA-LAPTOPIE.md` — pierwsza próba na komputerze z UEFI.
-- `docs/FUNKCJE-20.md` — dwadzieścia funkcji wyróżniających system: dziesięć
-  zrobionych, dziesięć zaprojektowanych.
-- `docs/PROJEKT-1.0.md` — projekt kolejnych elementów systemu (logowanie,
-  uprawnienia, pulpit, programy, instalator) i kolejność wersji.
-- `docs/SPRZET-UX582ZW.md` — czego wymaga docelowy laptop i w jakiej
-  kolejności to powstanie.
-- `docs/ZALOZENIA.md`, `docs/DZIENNIK.md` — założenia i dziennik prac.
-- `sprawdz-sprzet.bat` — zapisuje listę urządzeń Windowsa do `sprzet.txt`.
-
-## Znane ograniczenia
-
-- Przy starcie przez UEFI trzeba wyłączyć Secure Boot (brak podpisu).
-- BIOS musi obsługiwać odczyt LBA i mapę pamięci E820 (praktycznie każdy po 1998 r.).
-- Jądro używa najwyżej 1 GB pamięci.
-- USB tylko przez kontroler xHCI (komputery od ok. 2012 r.); na starszych
-  klawiatura i mysz USB działają przez emulację PS/2 w BIOS-ie.
-- Dyski: kontroler IDE i pamięci USB; bez SATA/AHCI i NVMe.
-- iPhone nie udostępni Internetu (własny protokół Apple).
-- Każdy program widzi wszystkie pliki (uprawnień jeszcze nie ma).
-- Obraz ma 16 MB, z czego 14 MB na pliki; na większym dysku `disk grow`
-  rozciąga system plików na całość (patrz wyżej).
-- Jedno okno na program; rozmiar zmieniają terminal, Chat i Notes.
-- Dźwięk: tylko odtwarzanie, jedno źródło naraz, bez nagrywania. Sterownik
-  nie zna poszczególnych kodeków; na laptopach głośniki wbudowane mogą
-  milczeć, dopóki nie dojdzie obsługa konkretnego modelu.
-- Sieć: dwie rodziny kart przewodowych i sieć po USB, bez Wi-Fi, tylko IPv4. TCP
-  działa jako klient; nie przyjmuje połączeń.
-- TLS: tylko wersja 1.3 i tylko szyfr ChaCha20-Poly1305 (bez AES-GCM), bez
-  sprawdzania odwołań certyfikatów. Sprawdzony z serwerem testowym (OpenSSL)
-  i, w emulatorze, z dwoma prawdziwymi serwerami w Internecie.
-- Liczby losowe na procesorach bez instrukcji RDRAND pochodzą z pomiarów
-  czasu przerwań i z ziarna zapisanego na dysku; to słabsze źródło niż
-  sprzętowy generator.
-- System nie był jeszcze uruchamiany na prawdziwym sprzęcie, tylko w emulatorze.
-
-## Struktura projektu
+In the emulator, make the disk larger by extending the image file, for example
+to 2 GB, and then run `disk grow` in the KairOS terminal:
 
 ```
-boot/stage1.asm     sektor rozruchowy (512 B): wczytuje etap 2
-boot/stage2.asm     etap 2: A20, mapa pamięci, jądro, czcionka, tryb graficzny
-kernel/src/         jądro (Rust, bez biblioteki standardowej)
-  main.rs             sekwencja startu
-  boot.rs             punkt wejścia, dane od bootloadera
-  interrupts.rs       GDT, TSS, IDT, PIC, wyjątki
-  memory.rs           mapa pamięci, ramki 4 KB
-  paging.rs           pamięć wirtualna, przestrzenie adresowe
-  heap.rs             sterta jądra
-  sched.rs            wątki i planista
-  process.rs          ładowanie programów, wejście do pierścienia 3
-  syscall.rs          wywołania systemowe
-  programs.rs         programy wbudowane w obraz
-  console.rs          konsola (ekran, tryb tekstowy albo okno)
-  font.rs             czcionka i dorabianie liter z akcentami
-  gfx.rs              bufor pozaekranowy, rysowanie, kursor myszy
-  wm.rs               pulpit i menedżer okien
-  uwin.rs             okna programów użytkownika
-  ata.rs              dyski IDE; obraz w pamięci i miejsca na pendrive'ach
-  apic.rs             zegar i przerwania na nowszych komputerach
-  usb/                kontroler xHCI, klawiatury, myszy, sieć, pendrive'y
-  fs.rs               system plików KFS
-  power.rs            restart
+qemu-img resize -f raw images\my-kairos.img 2G
+```
+
+## Network
+
+In the emulator the network works at once: QEMU gives the system an Intel
+e1000 card and lets it out to the Internet through the host. A few seconds
+after start-up `net` shows the address 10.0.2.15, and `fetch
+https://example.org/` fetches the page (checked on 2026-12-28).
+
+A real computer needs a wired Intel card of the 8254x family (e1000) or
+a Realtek RTL8139 with a cable to the router, a USB Ethernet adapter, or an
+Android telephone on a cable with USB tethering switched on. There is no
+Wi-Fi.
+
+### Encrypted connections
+
+`https://` works through the system's own implementation of TLS 1.3. The
+system checks that the server's certificate was issued for that name, that it
+is valid on the day (by the computer's clock) and that the chain of signatures
+leads to one of the authorities in `/etc/trust` (116 from Mozilla's list;
+`trust` shows them). If any of these fails, there is no connection.
+
+One set of algorithms is supported: X25519 key exchange, the ChaCha20-Poly1305
+cipher, and certificates with ECDSA (P-256, P-384) or RSA (2048-4096 bits)
+keys. A server that does not know TLS 1.3 or this cipher is refused with a
+message that says so.
+
+## Talking to a model
+
+Menu → Chat (or `chat` in the terminal). The first time, a settings page opens:
+service, model, API key, address. Enter saves; the settings are remembered,
+and F3 brings the page back. Only the beginning and end of the key are shown.
+
+Left and Right in the "Model" field step through the usual names; any other
+can be typed. For a server that speaks the OpenAI format (Hugging Face, or your
+own server on the local network), change the "Service" field and enter an
+address that ends in `/v1/chat/completions`.
+
+There is no need to type a long key. In the emulator, copy it in Windows,
+select the "API key" field in the chat window and double-click
+`paste-into-kairos.bat`. Claude API keys come from the developer console
+(console.anthropic.com) and are billed separately from a Claude subscription.
+
+Conversations are kept, each as a file in `/home/chats`. F5 lists them (Enter
+opens one to continue it, Delete twice removes it), F6 starts a new one.
+Keeping them can be switched off in the settings.
+
+The settings are stored in `/etc/chat.conf`. Two more can be added there:
+`max_tokens=...` (1024 by default) and `system=...` (instructions for the
+model).
+
+Worth knowing:
+
+- The key and the conversations are stored unencrypted, and every program in
+  the system can read them (there are no file permissions yet). They end up in
+  the disk image or on the stick: do not give it away or upload it.
+- The whole conversation is sent with every question, so long ones cost more.
+- An answer appears all at once, not word by word; while waiting, the window
+  does not respond. Markdown is shown as it arrives, asterisks and all.
+- The computer's clock must show the right date, or the server's certificate
+  will be considered invalid.
+- Tried with the real Anthropic API on 2026-12-28, in the emulator (model
+  `claude-opus-5-6`). The OpenAI format: only with a test server.
+- KairOS is an independent hobby project, not affiliated with Anthropic.
+
+## Documents
+
+- `docs/GOALS.md` - goals, decisions and the history of versions.
+- `docs/DESIGN-1.0.md` - design of what is still missing (accounts,
+  permissions, desktop, programs, installer) and the order of versions.
+- `docs/FEATURES.md` - twenty features meant to set the system apart: ten
+  done, ten designed.
+- `docs/INTERNET.md` - the steps to an Internet connection on a real laptop
+  and how far they have got.
+- `docs/LAPTOP-TRIAL.md` - the first try on a computer with UEFI.
+- `docs/HARDWARE-UX582ZW.md` - what the target laptop needs.
+- `docs/WORK-LOG.md` - what was done in each version, what was checked, which
+  bugs were found.
+- `docs/demo-0.7.mp4` - a short walkthrough of version 0.7.
+
+## Known limitations
+
+- The system has not been run on real hardware yet, only in an emulator.
+- Starting through UEFI requires Secure Boot to be off (no signature).
+- The BIOS must support LBA reads and the E820 memory map (practically every
+  one since 1998).
+- The kernel uses at most 1 GB of memory and one processor core.
+- USB only through an xHCI controller (computers since about 2012); on older
+  ones a USB keyboard and mouse work through the BIOS's PS/2 emulation.
+- Disks: IDE controllers and USB storage; no SATA/AHCI, no NVMe.
+- An iPhone cannot share its connection (Apple's own protocol).
+- Every program sees all files (no permissions yet).
+- One window per program; only the terminal, Chat and Notes can change size.
+- Sound: playback only, one source at a time. The driver does not know
+  individual codecs; built-in laptop speakers may stay silent until their
+  model is supported.
+- Network: two families of wired cards and USB, no Wi-Fi, IPv4 only. TCP works
+  as a client; it does not accept connections.
+- TLS: version 1.3 only, ChaCha20-Poly1305 only (no AES-GCM), no check for
+  revoked certificates. Tried with a test server (OpenSSL) and, in the
+  emulator, with two real servers on the Internet.
+- The cryptography has passed published test vectors but has not been reviewed
+  by anyone else. Do not rely on it for anything that matters.
+- On processors without RDRAND, random numbers come from the timing of
+  interrupts and a seed kept on the disk, which is a weaker source.
+
+## Layout of the project
+
+```
+boot/stage1.asm     boot sector (512 B): loads stage 2
+boot/stage2.asm     stage 2: A20, memory map, kernel, font, graphics mode
+uefi/               loader for computers with UEFI
+kernel/src/         kernel (Rust, no standard library)
+  main.rs             start-up sequence
+  boot.rs             entry point, data from the loader
+  interrupts.rs       GDT, TSS, IDT, PIC, exceptions
+  apic.rs             clock and interrupts on newer computers
+  memory.rs           memory map, 4 KB frames
+  paging.rs           virtual memory, address spaces
+  heap.rs             kernel heap
+  sched.rs            threads and the scheduler
+  process.rs          loading programs, entering ring 3
+  syscall.rs          system calls
+  programs.rs         programs built into the image
+  console.rs          console (screen, text mode or window), its history
+  font.rs             font, letters with accents; font_extra.rs: signs, emoji
+  gfx.rs              off-screen buffer, drawing, mouse pointer
+  wm.rs               desktop and window manager
+  uwin.rs             windows of user programs
+  bochs.rs            size of the picture in emulators
+  pci.rs, usb/        buses; USB keyboards, mice, hubs, network, storage
+  ata.rs              IDE disks; images in memory and places on USB sticks
+  fs.rs               the KFS file system
+  net/, tls/, crypto/ network stack, TLS 1.3, cryptography
+  audio.rs            Intel HD Audio
   keyboard.rs, mouse.rs, serial.rs, timer.rs, rtc.rs, cpu.rs, input.rs
-  status.rs           pasek stanu (tryb bez pulpitu)
-  shell.rs            powłoka
-uefi/               program startowy dla komputerów z UEFI
-user/               programy użytkownika i ich biblioteka (pierścień 3)
-  src/lib.rs          wywołania systemowe, start programu
-  src/gui.rs          okna, rysowanie, zdarzenia
-  src/fs.rs           pliki
-  src/bin/            programy: tekstowe i okienkowe
-tools/build.py      buduje obraz dysku razem z systemem plików
-tools/test.py       uruchamia obraz w QEMU: polecenia, klawiatura, mysz, zrzuty
-tools/check.sh      pełny przegląd (ponad 100 scenariuszy)
-tools/telephone.py  udawany telefon udostępniający Internet, do testów
-docs/               założenia, dziennik prac, zrzuty ekranu
-obrazy/             gotowe obrazy do uruchomienia
-archiwum/           migawki źródeł
+  shell.rs            the shell
+user/               user programs and their library (ring 3)
+  src/lib.rs          system calls, program start
+  src/gui.rs          windows, drawing, events
+  src/fs.rs           files
+  src/bin/            the programs
+trust/              root certificates
+tools/build.py      builds the disk images, file system included
+tools/test.py       runs an image in QEMU: commands, keys, mouse, screenshots
+tools/check.sh      the full check (more than 100 scenarios)
+tools/telephone.py  a pretend telephone sharing its connection, for tests
+docs/               documents and screenshots
+images/             ready-made images
 ```
 
-## Budowanie
+## Building
 
-Potrzebne: Rust (stabilny 1.100 ze źródłami biblioteki standardowej), NASM,
-binutils (`objcopy`), Python 3; dla obrazu UEFI także mtools; do testów
-QEMU i firmware OVMF.
+Needed: Rust (stable 1.100 with the sources of the standard library), NASM,
+binutils (`objcopy`) and Python 3; mtools for the UEFI image; QEMU and the
+OVMF firmware for the tests.
 
 ```
-python3 tools/build.py            # -> build/kairos.img i build/kairos-uefi.img
-python3 tools/test.py system test # start w QEMU + polecenia
+python3 tools/build.py            # -> build/kairos.img and build/kairos-uefi.img
+python3 tools/test.py system test # start in QEMU and run commands
 python3 tools/test.py --uefi --image build/kairos-uefi.img --mem 256 system
-sh tools/check.sh                 # pełny przegląd
+sh tools/check.sh                 # the full check
 ```
 
-Jądro i programy kompilują się pod własny cel `kernel/i586-kairos.json`
-(Pentium, bez instrukcji SSE), więc biblioteka `core` jest budowana ze
-źródeł (`-Zbuild-std`). Na stabilnym kompilatorze wymaga to zmiennej
-`RUSTC_BOOTSTRAP=1` — skrypt ustawia ją sam. Źródła biblioteki muszą leżeć
-w `$(rustc --print sysroot)/lib/rustlib/src/rust/library`; gdy `rustup
-component add rust-src` nie jest dostępne, wystarczy katalog `library/`
-z repozytorium rust-lang/rust w wersji zgodnej z `rustc -vV` (commit-hash).
+The kernel and programs are compiled for their own target,
+`kernel/i586-kairos.json` (Pentium, no SSE), so the `core` library is built
+from source (`-Zbuild-std`). With a stable compiler this needs
+`RUSTC_BOOTSTRAP=1`, which the script sets itself. The library sources must be
+in `$(rustc --print sysroot)/lib/rustlib/src/rust/library`; where `rustup
+component add rust-src` is not available, the `library/` folder of the
+rust-lang/rust repository at the commit shown by `rustc -vV` will do.
 
-Gotowy plik jądra nie zawiera nazw funkcji, symboli ani ścieżek z maszyny
-budującej. Opcja `--debug` skryptu dodaje do komunikatów paniki plik i numer
-wiersza — tylko na czas szukania błędów.
+The finished kernel file contains no function names, symbols or paths from the
+build machine. The script's `--debug` option adds the file and line number to
+panic messages, for hunting bugs.

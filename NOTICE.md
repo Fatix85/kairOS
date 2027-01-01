@@ -12,7 +12,6 @@ elsewhere:
   Lange, Schwabe, Smetsers), and the Poly1305 code in
   `kernel/src/crypto/chacha.rs` uses the well-known 26-bit-limb arrangement
   from Andrew Moon's public-domain poly1305-donna.
-
 - **`kernel/src/font8x16.bin`**, the font used when the computer starts
   through UEFI, is a set of 8x16 bitmaps drawn by `tools/font.py` from
   DejaVu Sans Mono (Bitstream Vera and DejaVu licenses, which allow this).

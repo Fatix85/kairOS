@@ -7,12 +7,15 @@ __pycache__/
 *.pyc
 
 # Local copies of earlier releases and of anything recorded during tests
+/archive/
 /archiwum/
-/obrazy/*
-!/obrazy/kairos-0.12-frania.img
-!/obrazy/kairos-0.12-frania-text.img
-!/obrazy/kairos-0.12-frania-uefi.img
+/obrazy/
+/images/*
+!/images/kairos-0.12-frania.img
+!/images/kairos-0.12-frania-text.img
+!/images/kairos-0.12-frania-uefi.img
 *.wav
 
-# Output of sprawdz-sprzet.bat: a list of this computer's devices
+# Output of list-hardware.bat: a list of this computer's devices
+/hardware.txt
 /sprzet.txt
