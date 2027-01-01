@@ -1,6 +1,6 @@
 # The way to the Internet on a real laptop
 
-As of version 0.12. The goal: KairOS running on an ASUS Zenbook Pro Duo
+As of version 0.13. The goal: KairOS running on an ASUS Zenbook Pro Duo
 (UX582ZW) is connected to the Internet and the chat with a model works on it.
 
 In the emulator this has worked since version 0.6: QEMU imitates a wired

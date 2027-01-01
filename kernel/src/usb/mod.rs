@@ -571,18 +571,18 @@ fn reopen_network() {
 
 pub fn class_name(class: u8) -> &'static str {
     match class {
-        0x01 => "sound",
-        0x02 | 0x0A => "communication",
-        0x03 => "input",
-        0x06 => "camera (pictures)",
-        0x07 => "printer",
-        0x08 => "storage",
-        0x09 => "hub",
-        0x0B => "smart card",
-        0x0E => "video",
-        0xE0 => "wireless",
-        0xFE | 0xFF => "vendor's own",
-        _ => "other",
+        0x01 => tr!("sound" | "dźwięk"),
+        0x02 | 0x0A => tr!("communication" | "komunikacja"),
+        0x03 => tr!("input" | "wejście"),
+        0x06 => tr!("camera (pictures)" | "aparat (zdjęcia)"),
+        0x07 => tr!("printer" | "drukarka"),
+        0x08 => tr!("storage" | "pamięć masowa"),
+        0x09 => tr!("hub" | "rozdzielacz"),
+        0x0B => tr!("smart card" | "karta chipowa"),
+        0x0E => tr!("video" | "obraz"),
+        0xE0 => tr!("wireless" | "bezprzewodowe"),
+        0xFE | 0xFF => tr!("vendor's own" | "własna producenta"),
+        _ => tr!("other" | "inne"),
     }
 }
 
@@ -596,11 +596,11 @@ pub fn list(mut each: impl FnMut(usize, &str, &str, (u16, u16), &str, &str, &str
             let _ = write!(port, ".{}", device.place.route >> (4 * level) & 0xF);
         }
         let driver = match device.driver {
-            Driver::None => "no driver",
-            Driver::Hub { .. } => "hub",
-            Driver::Input => "keyboard/mouse",
+            Driver::None => tr!("no driver" | "brak sterownika"),
+            Driver::Hub { .. } => tr!("hub" | "rozdzielacz"),
+            Driver::Input => tr!("keyboard/mouse" | "klawiatura/mysz"),
             Driver::Network => net::protocol_name(),
-            Driver::Storage => "storage",
+            Driver::Storage => tr!("storage" | "pamięć masowa"),
         };
         each(
             device.controller,

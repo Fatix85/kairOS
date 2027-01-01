@@ -33,14 +33,14 @@ impl Error {
         match self {
             Error::Net(error) => error.text(),
             Error::Certificate(error) => error.text(),
-            Error::Alert(40) => "the server refused the secure connection (no common cipher or key type)",
-            Error::Alert(70) => "the server does not speak TLS 1.3",
-            Error::Alert(112) => "the server does not know this host name",
-            Error::Alert(_) => "the server aborted the secure connection",
-            Error::Unsupported => "the server needs a cipher or key exchange this version does not have",
-            Error::Protocol => "the server sent an invalid TLS message",
-            Error::BadRecord => "encrypted data was damaged or tampered with",
-            Error::BadServerSignature => "the server could not prove it owns its certificate",
+            Error::Alert(40) => tr!("the server refused the secure connection (no common cipher or key type)" | "serwer odmówił bezpiecznego połączenia (brak wspólnego szyfru lub rodzaju klucza)"),
+            Error::Alert(70) => tr!("the server does not speak TLS 1.3" | "serwer nie zna TLS 1.3"),
+            Error::Alert(112) => tr!("the server does not know this host name" | "serwer nie zna tej nazwy"),
+            Error::Alert(_) => tr!("the server aborted the secure connection" | "serwer przerwał bezpieczne połączenie"),
+            Error::Unsupported => tr!("the server needs a cipher or key exchange this version does not have" | "serwer wymaga szyfru lub wymiany kluczy, których ta wersja nie ma"),
+            Error::Protocol => tr!("the server sent an invalid TLS message" | "serwer przysłał niepoprawny komunikat TLS"),
+            Error::BadRecord => tr!("encrypted data was damaged or tampered with" | "zaszyfrowane dane zostały uszkodzone albo podmienione"),
+            Error::BadServerSignature => tr!("the server could not prove it owns its certificate" | "serwer nie dowiódł, że certyfikat należy do niego"),
         }
     }
 }

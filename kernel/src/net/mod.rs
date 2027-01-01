@@ -78,20 +78,20 @@ pub enum Error {
 impl Error {
     pub fn text(self) -> &'static str {
         match self {
-            Error::NoCard => "no network card",
-            Error::NoLink => "the network cable is not connected",
-            Error::NotConfigured => "the network has no address yet",
-            Error::Unreachable => "no answer on the local network",
-            Error::Timeout => "timed out",
-            Error::Refused => "connection refused",
-            Error::Reset => "connection reset by the other side",
-            Error::Closed => "connection closed",
-            Error::TooMany => "too many connections open",
-            Error::BadName => "not a valid host name",
-            Error::NotFound => "host name not found",
-            Error::BadReply => "unexpected reply",
-            Error::SendFailed => "the card did not send the packet",
-            Error::Offline => "the network is switched off (\"net on\" switches it back on)",
+            Error::NoCard => tr!("no network card" | "brak karty sieciowej"),
+            Error::NoLink => tr!("the network cable is not connected" | "kabel sieciowy nie jest podłączony"),
+            Error::NotConfigured => tr!("the network has no address yet" | "sieć nie ma jeszcze adresu"),
+            Error::Unreachable => tr!("no answer on the local network" | "brak odpowiedzi w sieci lokalnej"),
+            Error::Timeout => tr!("timed out" | "upłynął limit czasu"),
+            Error::Refused => tr!("connection refused" | "połączenie odrzucone"),
+            Error::Reset => tr!("connection reset by the other side" | "połączenie zerwane przez drugą stronę"),
+            Error::Closed => tr!("connection closed" | "połączenie zamknięte"),
+            Error::TooMany => tr!("too many connections open" | "za dużo otwartych połączeń"),
+            Error::BadName => tr!("not a valid host name" | "niepoprawna nazwa komputera"),
+            Error::NotFound => tr!("host name not found" | "nie znaleziono komputera o tej nazwie"),
+            Error::BadReply => tr!("unexpected reply" | "nieoczekiwana odpowiedź"),
+            Error::SendFailed => tr!("the card did not send the packet" | "karta nie wysłała pakietu"),
+            Error::Offline => tr!("the network is switched off (\"net on\" switches it back on)" | "sieć jest wyłączona (włącza ją \"net on\")"),
         }
     }
 }

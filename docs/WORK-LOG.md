@@ -642,3 +642,29 @@ works), and after the release of 0.11 the first conversation with a real model
 - Chinese, Arabic, Cyrillic and the remaining emoji: an empty box.
 - The chat shows Markdown (`**`, `#`) as it arrives.
 - Conversations are not encrypted.
+
+## 0.13 - English and Polish (2027-01-01)
+
+### Done
+
+- **Language of the interface:** English or Polish, for the desktop, windows,
+  programs, help, messages and errors. Chosen in the menu or with `language`;
+  kept in `/etc/language`; open windows are drawn again at once. Commands,
+  file names, the start-up log, the self-test and the failure screen stay in
+  English.
+- **In the code** both texts stand next to each other: `tr!("File" | "Plik")`, and
+  the same form in `kprintln!` and its relatives. The compiler checks that both
+  take the same values. Programs ask for the language with system call 9.
+- All documents and scripts translated into English; files renamed.
+
+### Checked in QEMU 8.2
+
+`tools/check.sh`: 117 results, no failures; four scenarios are new (Polish messages,
+a restart, back to English, the menu). Self-test: 27/27. An image of 0.12
+upgraded in place to 0.13.
+
+### Known limitations
+
+- Programs that only test the kernel's protection (`poke`, `peek`, `priv`, `deep`,
+  `spin`) and `counter` write in English.
+- Text already in the terminal is not translated.

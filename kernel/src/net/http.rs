@@ -22,9 +22,9 @@ impl Error {
         match self {
             Error::Net(error) => error.text(),
             Error::Tls(error) => error.text(),
-            Error::BadUrl => "not a valid address (expected http://host/path or https://host/path)",
-            Error::BadResponse => "the server sent something that is not HTTP",
-            Error::Stopped => "stopped",
+            Error::BadUrl => tr!("not a valid address (expected http://host/path or https://host/path)" | "niepoprawny adres (ma być http://komputer/ścieżka albo https://komputer/ścieżka)"),
+            Error::BadResponse => tr!("the server sent something that is not HTTP" | "serwer przysłał coś, co nie jest HTTP"),
+            Error::Stopped => tr!("stopped" | "przerwano"),
         }
     }
 }

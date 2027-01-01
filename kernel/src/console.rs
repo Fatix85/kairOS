@@ -833,9 +833,9 @@ fn draw_status_bar(left: &str, right: &str) {
 fn enlarged(scale: usize) -> &'static str {
     match scale {
         1 => "",
-        2 => " enlarged 2 times",
-        3 => " enlarged 3 times",
-        _ => " enlarged 4 times",
+        2 => tr!(" enlarged 2 times" | ", powiększenie 2x"),
+        3 => tr!(" enlarged 3 times" | ", powiększenie 3x"),
+        _ => tr!(" enlarged 4 times" | ", powiększenie 4x"),
     }
 }
 
@@ -843,9 +843,9 @@ fn enlarged(scale: usize) -> &'static str {
 pub fn describe(out: &mut dyn fmt::Write) -> fmt::Result {
     let con = CON.get();
     match con.mode {
-        Mode::Framebuffer => write!(
+        Mode::Framebuffer => twrite!(
             out,
-            "{}x{}{}, {} bits per pixel, {}x{} character console",
+            "{}x{}{}, {} bits per pixel, {}x{} character console" | "{}x{}{}, {}-bitowy kolor, konsola {}x{} znaków",
             con.width * con.scale,
             con.height * con.scale,
             enlarged(con.scale),
@@ -853,16 +853,16 @@ pub fn describe(out: &mut dyn fmt::Write) -> fmt::Result {
             con.cols,
             con.rows
         ),
-        Mode::Window => write!(
+        Mode::Window => twrite!(
             out,
-            "{}x{}{}, {} bits per pixel, desktop",
+            "{}x{}{}, {} bits per pixel, desktop" | "{}x{}{}, {}-bitowy kolor, pulpit",
             con.width * con.scale,
             con.height * con.scale,
             enlarged(con.scale),
             con.bytes_pp * 8
         ),
-        Mode::VgaText => write!(out, "VGA text mode 80x25"),
-        Mode::None => write!(out, "none"),
+        Mode::VgaText => twrite!(out, "VGA text mode 80x25" | "tryb tekstowy VGA 80x25"),
+        Mode::None => twrite!(out, "none" | "brak"),
     }
 }
 
@@ -905,12 +905,19 @@ pub fn _print(args: fmt::Arguments) {
 
 #[macro_export]
 macro_rules! kprint {
+    ($en:literal | $pl:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::lang::polish() { $crate::kprint!($pl $(, $arg)*) } else { $crate::kprint!($en $(, $arg)*) }
+    };
     ($($arg:tt)*) => { $crate::console::_print(format_args!($($arg)*)) };
 }
 
 #[macro_export]
 macro_rules! kprintln {
     () => { $crate::kprint!("\n") };
+    // The text in English and in Polish.
+    ($en:literal | $pl:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::lang::polish() { $crate::kprintln!($pl $(, $arg)*) } else { $crate::kprintln!($en $(, $arg)*) }
+    };
     ($($arg:tt)*) => {{
         $crate::console::_print(format_args!($($arg)*));
         $crate::kprint!("\n");
@@ -920,6 +927,9 @@ macro_rules! kprintln {
 /// Print text in the given color, then switch back to the default.
 #[macro_export]
 macro_rules! kcolor {
+    ($color:expr, $en:literal | $pl:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::lang::polish() { $crate::kcolor!($color, $pl $(, $arg)*) } else { $crate::kcolor!($color, $en $(, $arg)*) }
+    };
     ($color:expr, $($arg:tt)*) => {{
         $crate::console::set_fg($color);
         $crate::console::_print(format_args!($($arg)*));

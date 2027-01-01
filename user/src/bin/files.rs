@@ -129,7 +129,7 @@ impl Files {
                 spawn("notes", full.as_str())
             };
             let mut message = Text::new();
-            message.push_str(if started.is_some() { "Opened " } else { "Could not open " });
+            message.push_str(if started.is_some() { tr!("Opened " | "Otwarto ") } else { tr!("Could not open " | "Nie udało się otworzyć ") });
             message.push_str(self.name(self.selected));
             self.message = message;
         }
@@ -143,12 +143,12 @@ impl Files {
         if self.confirm == Some(self.selected) {
             let full = self.full(self.selected);
             let done = fs::remove(full.as_str());
-            message.push_str(if done { "Deleted." } else { "Could not delete (folder not empty?)" });
+            message.push_str(if done { tr!("Deleted." | "Usunięto.") } else { tr!("Could not delete (folder not empty?)" | "Nie udało się usunąć (folder niepusty?)") });
             self.confirm = None;
             self.load();
         } else {
             self.confirm = Some(self.selected);
-            message.push_str("Press D again to delete ").push_str(self.name(self.selected));
+            message.push_str(tr!("Press D again to delete " | "Naciśnij D jeszcze raz, by usunąć ")).push_str(self.name(self.selected));
         }
         self.message = message;
     }
@@ -166,12 +166,12 @@ impl Files {
                 full.push(b'-').push_num(number, 1);
             }
             if fs::mkdir(full.as_str()) {
-                self.message.push_str("Folder created.");
+                self.message.push_str(tr!("Folder created." | "Folder utworzony."));
                 self.load();
                 return;
             }
         }
-        self.message.push_str("Could not create a folder.");
+        self.message.push_str(tr!("Could not create a folder." | "Nie udało się utworzyć folderu."));
     }
 
     fn select(&mut self, index: usize) {
@@ -216,7 +216,7 @@ impl Files {
             }
         }
         if self.count == 0 {
-            window.text(16, LIST_Y + 2, "(empty)", DIM);
+            window.text(16, LIST_Y + 2, tr!("(empty)" | "(pusto)"), DIM);
         }
 
         let status_y = H - HINT_H - STATUS_H;
@@ -224,22 +224,22 @@ impl Files {
         if self.message.len() > 0 {
             left.push_str(self.message.as_str());
         } else {
-            left.push_num(self.count as u64, 1).push_str(" items");
+            left.push_str(tr!("" | "Pozycji: ")).push_num(self.count as u64, 1).push_str(tr!(" items" | ""));
         }
         window.text(10, status_y + 3, left.as_str(), TEXT);
         if let Some(free) = fs::free_kb() {
             let mut right = Text::<32>::new();
             if free >= 10 * 1024 {
-                right.push_num(free as u64 / 1024, 1).push_str(" MB free");
+                right.push_num(free as u64 / 1024, 1).push_str(tr!(" MB free" | " MB wolne"));
             } else {
-                right.push_num(free as u64, 1).push_str(" KB free");
+                right.push_num(free as u64, 1).push_str(tr!(" KB free" | " KB wolne"));
             }
-            window.text(W - 10 - right.len() as i32 * GLYPH_W, status_y + 3, right.as_str(), DIM);
+            window.text(W - 10 - text_width(right.as_str()) as i32 * GLYPH_W, status_y + 3, right.as_str(), DIM);
         }
 
         window.fill(0, H - HINT_H, W, HINT_H, BAR);
         let mut x = 10;
-        for (key, what) in [("Enter", "Open"), ("Bksp", "Up"), ("D", "Delete"), ("N", "New folder")] {
+        for (key, what) in [("Enter", tr!("Open" | "Otwórz")), ("Bksp", tr!("Up" | "W górę")), ("D", tr!("Delete" | "Usuń")), ("N", tr!("New folder" | "Nowy folder"))] {
             x = window.text(x, H - HINT_H + 3, key, AMBER) + GLYPH_W;
             x = window.text(x, H - HINT_H + 3, what, DIM) + 2 * GLYPH_W;
         }
@@ -250,7 +250,7 @@ impl Files {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Files") else {
-        print("files needs the desktop.\n");
+        print(tr!("files needs the desktop.\n" | "files wymaga pulpitu.\n"));
         return;
     };
     let mut files = Files {
@@ -293,6 +293,7 @@ fn main() {
             }
             // Nothing happened for a while: pick up changes made elsewhere.
             Event::None => files.load(),
+            Event::Redraw => {}
             _ => continue,
         }
         files.draw(&mut window);

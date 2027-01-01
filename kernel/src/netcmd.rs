@@ -17,10 +17,10 @@ fn fail(what: &str, reason: &str) {
 pub fn pci_list() {
     let devices = pci::devices();
     if devices.is_empty() {
-        kprintln!("No PCI bus found.");
+        kprintln!("No PCI bus found." | "Nie znaleziono szyny PCI.");
         return;
     }
-    kprintln!("  bus:slot.fn  vendor:device  irq  kind");
+    kprintln!("  bus:slot.fn  vendor:device  irq  kind" | "  szyna:gn.fn  prod.:urząd.   irq  rodzaj");
     for d in &devices {
         kprint!("  {:02x}:{:02x}.{}      {:04x}:{:04x}     ", d.bus, d.slot, d.function, d.vendor, d.device);
         match d.irq {
@@ -33,59 +33,59 @@ pub fn pci_list() {
 
 fn status() {
     let Some(status) = net::status() else {
-        kprintln!("No supported network card found (Intel e1000 and Realtek RTL8139 are).");
+        kprintln!("No supported network card found (Intel e1000 and Realtek RTL8139 are)." | "Nie ma obsługiwanej karty sieciowej (są nimi Intel e1000 i Realtek RTL8139).");
         return;
     };
     let m = status.mac;
-    label("Card");
+    label(tr!("Card" | "Karta"));
     kprintln!("{}", status.card);
-    label("Address");
+    label(tr!("Address" | "Adres"));
     kprintln!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]);
     if net::offline() {
-        label("State");
-        kcolor!(AMBER, "switched off (\"net on\" switches it back on)\n");
+        label(tr!("State" | "Stan"));
+        kcolor!(AMBER, "switched off (\"net on\" switches it back on)\n" | "wyłączona (włącza ją \"net on\")\n");
     }
-    label("Link");
+    label(tr!("Link" | "Łącze"));
     if status.link {
-        kcolor!(GREEN, "up");
+        kcolor!(GREEN, "up" | "działa");
         kprintln!(", {} Mb/s", status.speed);
     } else {
-        kcolor!(RED, "down\n");
+        kcolor!(RED, "down\n" | "brak\n");
     }
     match status.config {
         Some(config) => {
-            label("IP address");
+            label(tr!("IP address" | "Adres IP"));
             kprint!("{}", config.ip);
             kcolor!(DIM, "  ({})\n", dhcp::describe());
-            label("Netmask");
+            label(tr!("Netmask" | "Maska"));
             kprintln!("{}", config.mask);
-            label("Gateway");
+            label(tr!("Gateway" | "Brama"));
             kprintln!("{}", config.gateway);
-            label("Name server");
+            label(tr!("Name server" | "Serwer nazw"));
             kprintln!("{}", config.dns);
             if config.lease != 0 {
-                label("Lease");
+                label(tr!("Lease" | "Dzierżawa"));
                 kprintln!("{} s", config.lease);
             }
         }
         None => {
-            label("IP address");
-            kcolor!(AMBER, "none yet");
+            label(tr!("IP address" | "Adres IP"));
+            kcolor!(AMBER, "none yet" | "jeszcze brak");
             kcolor!(DIM, "  ({})\n", dhcp::describe());
         }
     }
     let c = status.counters;
-    label("Received");
-    kprintln!("{} frames, {} KB", c.rx_frames, c.rx_bytes / 1024);
-    label("Sent");
-    kprintln!("{} frames, {} KB", c.tx_frames, c.tx_bytes / 1024);
+    label(tr!("Received" | "Odebrano"));
+    kprintln!("{} frames, {} KB" | "ramki: {}, {} KB", c.rx_frames, c.rx_bytes / 1024);
+    label(tr!("Sent" | "Wysłano"));
+    kprintln!("{} frames, {} KB" | "ramki: {}, {} KB", c.tx_frames, c.tx_bytes / 1024);
     if c.dropped != 0 {
-        label("Dropped");
-        kprintln!("{} damaged or fragmented packets", c.dropped);
+        label(tr!("Dropped" | "Odrzucono"));
+        kprintln!("{} damaged or fragmented packets" | "pakiety uszkodzone lub podzielone: {}", c.dropped);
     }
     let mut first = true;
     net::arp_table(|ip, mac| {
-        label(if first { "Neighbours" } else { "" });
+        label(if first { tr!("Neighbours" | "Sąsiedzi") } else { "" });
         first = false;
         kprintln!(
             "{:<15} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
@@ -101,53 +101,53 @@ pub fn net_command(args: &str) {
         Some("dhcp") => {
             dhcp::set_manual(false);
             net::set_config(None);
-            kprintln!("Asking the network for an address.");
+            kprintln!("Asking the network for an address." | "Pytam sieć o adres.");
         }
         Some("static") => {
             let mut next = || words.next().and_then(Ip::parse);
             let (Some(ip), Some(mask), Some(gateway), Some(dns)) = (next(), next(), next(), next()) else {
-                kprintln!("Usage: net static <address> <netmask> <gateway> <name server>");
+                kprintln!("Usage: net static <address> <netmask> <gateway> <name server>" | "Użycie: net static <adres> <maska> <brama> <serwer nazw>");
                 return;
             };
             dhcp::set_manual(true);
             net::set_config(Some(net::Config { ip, mask, gateway, dns, lease: 0 }));
-            kprintln!("Address set to {}.", ip);
+            kprintln!("Address set to {}." | "Ustawiono adres {}.", ip);
         }
         Some("dns") => match words.next().and_then(Ip::parse) {
             Some(dns) => match net::set_dns(dns) {
-                Ok(()) => kprintln!("Name server set to {}.", dns),
+                Ok(()) => kprintln!("Name server set to {}." | "Ustawiono serwer nazw {}.", dns),
                 Err(error) => fail("net", error.text()),
             },
-            None => kprintln!("Usage: net dns <address>"),
+            None => kprintln!("Usage: net dns <address>" | "Użycie: net dns <adres>"),
         },
         Some("log") => crate::tools::net_log(),
         Some("off") => {
             net::set_offline(true);
-            kprintln!("The network is off: nothing is sent, and whatever arrives is discarded.");
+            kprintln!("The network is off: nothing is sent, and whatever arrives is discarded." | "Sieć wyłączona: nic nie wychodzi, a to, co przychodzi, jest odrzucane.");
         }
         Some("on") => {
             net::set_offline(false);
-            kprintln!("The network is on.");
+            kprintln!("The network is on." | "Sieć włączona.");
         }
         Some("loss") => {
             let one_in = words.next().and_then(|n| n.parse().ok()).unwrap_or(0);
             net::set_loss(one_in);
             match one_in {
-                0 => kprintln!("No frames are dropped on purpose."),
-                n => kprintln!("Test mode: one frame in {} is dropped in each direction.", n),
+                0 => kprintln!("No frames are dropped on purpose." | "Żadne ramki nie są gubione celowo."),
+                n => kprintln!("Test mode: one frame in {} is dropped in each direction." | "Tryb próbny: w każdą stronę ginie jedna ramka na {}.", n),
             }
         }
-        Some(_) => kprintln!("Usage: net [dhcp | static <address> <netmask> <gateway> <name server> | dns <address>]"),
+        Some(_) => kprintln!("Usage: net [dhcp | static <address> <netmask> <gateway> <name server> | dns <address>]" | "Użycie: net [dhcp | static <adres> <maska> <brama> <serwer nazw> | dns <adres>]"),
     }
 }
 
 pub fn resolve(args: &str) {
     if args.is_empty() {
-        kprintln!("Usage: resolve <host name>");
+        kprintln!("Usage: resolve <host name>" | "Użycie: resolve <nazwa>");
         return;
     }
     match net::resolve(args) {
-        Ok(ip) => kprintln!("{} is {}", args, ip),
+        Ok(ip) => kprintln!("{} is {}" | "{} to {}", args, ip),
         Err(error) => fail(args, error.text()),
     }
 }
@@ -155,7 +155,7 @@ pub fn resolve(args: &str) {
 pub fn ping(args: &str) {
     let mut words = args.split_whitespace();
     let Some(host) = words.next() else {
-        kprintln!("Usage: ping <host> [count]");
+        kprintln!("Usage: ping <host> [count]" | "Użycie: ping <komputer> [ile razy]");
         return;
     };
     let count = words.next().and_then(|n| n.parse::<u16>().ok()).unwrap_or(4).clamp(1, 100);
@@ -163,26 +163,26 @@ pub fn ping(args: &str) {
         Ok(ip) => ip,
         Err(error) => return fail(host, error.text()),
     };
-    kprintln!("Pinging {} ({}):", host, ip);
+    kprintln!("Pinging {} ({}):" | "Pytam {} ({}):", host, ip);
     let mut answered = 0;
     for sequence in 1..=count {
         match net::ping(ip, sequence, 2000) {
             Ok(ms) => {
                 answered += 1;
                 if ms == 0 {
-                    kprintln!("  reply {}: under 10 ms", sequence);
+                    kprintln!("  reply {}: under 10 ms" | "  odpowiedź {}: poniżej 10 ms", sequence);
                 } else {
-                    kprintln!("  reply {}: {} ms", sequence, ms);
+                    kprintln!("  reply {}: {} ms" | "  odpowiedź {}: {} ms", sequence, ms);
                 }
             }
-            Err(net::Error::Timeout) => kprintln!("  reply {}: none", sequence),
+            Err(net::Error::Timeout) => kprintln!("  reply {}: none" | "  odpowiedź {}: brak", sequence),
             Err(error) => return fail(host, error.text()),
         }
         if sequence != count {
             timer::sleep_ms(500);
         }
     }
-    kprintln!("{} of {} answered.", answered, count);
+    kprintln!("{} of {} answered." | "Odpowiedzi: {} z {}.", answered, count);
 }
 
 /// fetch <url>          print the document
@@ -190,7 +190,7 @@ pub fn ping(args: &str) {
 pub fn fetch(args: &str) {
     let mut words = args.split_whitespace();
     let Some(url) = words.next() else {
-        kprintln!("Usage: fetch <http://host/path> [file]");
+        kprintln!("Usage: fetch <http://host/path> [file]" | "Użycie: fetch <http://komputer/ścieżka> [plik]");
         return;
     };
     let started = timer::uptime_ms();
@@ -217,7 +217,7 @@ pub fn fetch(args: &str) {
                 kprintln!();
             }
             if shown == LIMIT {
-                kcolor!(DIM, "(first {} bytes shown; give a file name to save all of it)\n", LIMIT);
+                kcolor!(DIM, "(first {} bytes shown; give a file name to save all of it)\n" | "(pokazano początek, bajtów: {}; podaj nazwę pliku, by zapisać całość)\n", LIMIT);
             }
             result
         }
@@ -255,8 +255,8 @@ pub fn fetch(args: &str) {
     match result {
         Ok(response) => {
             let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
-            kcolor!(DIM, "HTTP {} from {}{}: {} bytes in {}.{} s ({} KB/s)\n",
-                response.status, response.server, if response.encrypted { " (encrypted)" } else { "" }, response.length,
+            kcolor!(DIM, "HTTP {} from {}{}: {} bytes in {}.{} s ({} KB/s)\n" | "HTTP {} z {}{}: bajtów: {} w {}.{} s ({} KB/s)\n",
+                response.status, response.server, if response.encrypted { tr!(" (encrypted)" | " (szyfrowane)") } else { "" }, response.length,
                 ms / 1000, ms % 1000 / 100, response.length * 1000 / 1024 / ms);
         }
         Err(error) => fail(url, error.text()),
@@ -267,7 +267,7 @@ pub fn fetch(args: &str) {
 pub fn post(args: &str) {
     let mut words = args.split_whitespace();
     let (Some(url), Some(path)) = (words.next(), words.next()) else {
-        kprintln!("Usage: post <http://host/path> <file>");
+        kprintln!("Usage: post <http://host/path> <file>" | "Użycie: post <http://komputer/ścieżka> <plik>");
         return;
     };
     let length = match fs::size(path) {
@@ -301,8 +301,8 @@ pub fn post(args: &str) {
     match result {
         Ok(response) => {
             let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
-            kcolor!(DIM, "HTTP {} from {}{}: sent {} bytes in {}.{} s ({} KB/s)\n",
-                response.status, response.server, if response.encrypted { " (encrypted)" } else { "" }, length, ms / 1000, ms % 1000 / 100, length * 1000 / 1024 / ms);
+            kcolor!(DIM, "HTTP {} from {}{}: sent {} bytes in {}.{} s ({} KB/s)\n" | "HTTP {} z {}{}: wysłano bajtów: {} w {}.{} s ({} KB/s)\n",
+                response.status, response.server, if response.encrypted { tr!(" (encrypted)" | " (szyfrowane)") } else { "" }, length, ms / 1000, ms % 1000 / 100, length * 1000 / 1024 / ms);
         }
         Err(error) => fail(url, error.text()),
     }
@@ -318,22 +318,22 @@ pub fn trust() {
         total += 1;
         match x509::Certificate::parse(raw) {
             Ok(certificate) => {
-                let kind = certificate.key.map_or("other", |key| key.describe());
+                let kind = certificate.key.map_or(tr!("other" | "inny"), |key| key.describe());
                 let until = certificate.not_after / 1_000_000;
-                kprint!("  {:<8} until {:04}-{:02}-{:02}  ", kind, until / 10000, until / 100 % 100, until % 100);
+                kprint!("  {:<8} until {:04}-{:02}-{:02}  " | "  {:<8} do {:04}-{:02}-{:02}  ", kind, until / 10000, until / 100 % 100, until % 100);
                 if certificate.key.is_none() {
-                    kcolor!(RED, "{} (key type not supported)\n", certificate.name());
+                    kcolor!(RED, "{} (key type not supported)\n" | "{} (nieobsługiwany rodzaj klucza)\n", certificate.name());
                 } else if now > certificate.not_after || now < certificate.not_before {
-                    kcolor!(RED, "{} (not valid today)\n", certificate.name());
+                    kcolor!(RED, "{} (not valid today)\n" | "{} (dziś nieważny)\n", certificate.name());
                 } else {
                     usable += 1;
                     kprintln!("{}", certificate.name());
                 }
             }
-            Err(_) => kcolor!(RED, "  a file that is not a readable certificate\n"),
+            Err(_) => kcolor!(RED, "  a file that is not a readable certificate\n" | "  plik, który nie jest czytelnym certyfikatem\n"),
         }
     }
-    kprintln!("{} of {} certificates in {} are usable.", usable, total, trust::DIRECTORY);
+    kprintln!("{} of {} certificates in {} are usable." | "Certyfikaty nadające się do użycia: {} z {} w {}.", usable, total, trust::DIRECTORY);
 }
 
 // --- sound -------------------------------------------------------------------------
@@ -367,37 +367,37 @@ pub fn sound(args: &str) {
         let mut numbers = rest.split_whitespace().map(|w| u32::from_str_radix(w, 16).ok());
         let mut next = || numbers.next().flatten();
         let (Some(codec), Some(node), Some(verb), Some(payload)) = (next(), next(), next(), next()) else {
-            kprintln!("Usage: sound raw <codec> <node> <verb> <payload>   (hexadecimal)");
+            kprintln!("Usage: sound raw <codec> <node> <verb> <payload>   (hexadecimal)" | "Użycie: sound raw <kodek> <węzeł> <polecenie> <dane>   (szesnastkowo)");
             return;
         };
         match audio::raw(codec as u8, node as u8, verb, payload) {
             Some(answer) => kprintln!("{:08x}", answer),
-            None => kprintln!("no answer"),
+            None => kprintln!("no answer" | "brak odpowiedzi"),
         }
         return;
     }
     let Some(status) = audio::status() else {
-        kprintln!("No sound card found (Intel HD Audio is the one supported).");
+        kprintln!("No sound card found (Intel HD Audio is the one supported)." | "Nie ma karty dźwiękowej (obsługiwana jest Intel HD Audio).");
         return;
     };
-    label("Card");
+    label(tr!("Card" | "Karta"));
     kprintln!("Intel HD Audio");
-    label("Codec");
+    label(tr!("Codec" | "Kodek"));
     kprintln!("{:04x}:{:04x}", status.codec >> 16, status.codec & 0xFFFF);
-    label("Volume");
+    label(tr!("Volume" | "Głośność"));
     kprintln!("{}%", status.volume);
     if status.outputs.is_empty() {
-        label("Outputs");
-        kcolor!(RED, "none this driver can switch on\n");
+        label(tr!("Outputs" | "Wyjścia"));
+        kcolor!(RED, "none this driver can switch on\n" | "żadne, które ten sterownik umie włączyć\n");
     }
     for (index, output) in status.outputs.iter().enumerate() {
-        label(if index == 0 { "Outputs" } else { "" });
+        label(if index == 0 { tr!("Outputs" | "Wyjścia") } else { "" });
         let kind = match output.kind {
-            0 => "line out",
-            1 => "speaker",
-            _ => "headphones",
+            0 => tr!("line out" | "wyjście liniowe"),
+            1 => tr!("speaker" | "głośnik"),
+            _ => tr!("headphones" | "słuchawki"),
         };
-        kprintln!("{} (pin {}, converter {})", kind, output.pin, output.dac);
+        kprintln!("{} (pin {}, converter {})" | "{} (gniazdo {}, przetwornik {})", kind, output.pin, output.dac);
     }
 }
 
@@ -405,9 +405,9 @@ pub fn volume(args: &str) {
     match args.trim().parse::<u32>() {
         Ok(percent) if percent <= 100 => {
             audio::set_volume(percent);
-            kprintln!("Volume set to {}%.", percent);
+            kprintln!("Volume set to {}%." | "Głośność: {}%.", percent);
         }
-        _ => kprintln!("Usage: volume <0-100>"),
+        _ => kprintln!("Usage: volume <0-100>" | "Użycie: volume <0-100>"),
     }
 }
 
@@ -453,7 +453,7 @@ pub fn beep(args: &str) {
 pub fn play(args: &str) {
     let path = args.trim();
     if path.is_empty() {
-        kprintln!("Usage: play <file.wav>");
+        kprintln!("Usage: play <file.wav>" | "Użycie: play <plik.wav>");
         return;
     }
     let mut head = [0u8; 4096];
@@ -491,7 +491,7 @@ pub fn play(args: &str) {
     }
     let length = length.min(fs::size(path).unwrap_or(0).saturating_sub(start)) & !1;
     let seconds = length / (rate as u64 * channels as u64 * 2).max(1);
-    kprintln!("Playing {}: {} Hz, {}, {}:{:02}", path, rate, if channels == 2 { "stereo" } else { "mono" }, seconds / 60, seconds % 60);
+    kprintln!("Playing {}: {} Hz, {}, {}:{:02}" | "Odtwarzam {}: {} Hz, {}, {}:{:02}", path, rate, if channels == 2 { "stereo" } else { "mono" }, seconds / 60, seconds % 60);
 
     let mut bytes = alloc::vec![0u8; 16 * 1024];
     let (mut offset, mut have, mut used) = (0u64, 0usize, 0usize);
@@ -534,20 +534,20 @@ pub fn usb(args: &str) {
     if let Some("net") = words.next() {
         if usb::net::prefer(words.next().unwrap_or("")) {
             usb::request_network_restart();
-            kprintln!("The network adapter is being started again.");
+            kprintln!("The network adapter is being started again." | "Karta sieciowa jest uruchamiana ponownie.");
         } else {
-            kprintln!("Usage: usb net auto | ncm | ecm | rndis");
+            kprintln!("Usage: usb net auto | ncm | ecm | rndis" | "Użycie: usb net auto | ncm | ecm | rndis");
         }
         return;
     }
     let mut any = false;
     usb::controllers(|number, vendor, device, ports, dead| {
         any = true;
-        let state = if dead { " - stopped answering" } else { "" };
-        kprintln!("Controller {}: {:04x}:{:04x}, {} ports{}", number, vendor, device, ports, state);
+        let state = if dead { tr!(" - stopped answering" | " - przestał odpowiadać") } else { "" };
+        kprintln!("Controller {}: {:04x}:{:04x}, {} ports{}" | "Kontroler {}: {:04x}:{:04x}, porty: {}{}", number, vendor, device, ports, state);
     });
     if !any {
-        kprintln!("No USB controller of a supported kind (xHCI).");
+        kprintln!("No USB controller of a supported kind (xHCI)." | "Nie ma kontrolera USB obsługiwanego rodzaju (xHCI).");
         return;
     }
     usb::list(|controller, port, speed, (vendor, product), class, name, driver| {

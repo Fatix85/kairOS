@@ -88,12 +88,12 @@ pub enum Error {
 impl Error {
     pub fn text(self) -> &'static str {
         match self {
-            Error::NoCard => "no sound card found (Intel HD Audio is the one supported)",
-            Error::NoOutput => "the sound chip has no output this driver can switch on",
-            Error::Busy => "something else is playing",
-            Error::Timeout => "the sound card stopped answering",
-            Error::BadFile => "not a WAV file",
-            Error::UnsupportedFormat => "only 16-bit WAV at 44100 or 48000 Hz, mono or stereo, can be played",
+            Error::NoCard => tr!("no sound card found (Intel HD Audio is the one supported)" | "nie ma karty dźwiękowej (obsługiwana jest Intel HD Audio)"),
+            Error::NoOutput => tr!("the sound chip has no output this driver can switch on" | "układ dźwiękowy nie ma wyjścia, które ten sterownik umie włączyć"),
+            Error::Busy => tr!("something else is playing" | "coś innego właśnie gra"),
+            Error::Timeout => tr!("the sound card stopped answering" | "karta dźwiękowa przestała odpowiadać"),
+            Error::BadFile => tr!("not a WAV file" | "to nie jest plik WAV"),
+            Error::UnsupportedFormat => tr!("only 16-bit WAV at 44100 or 48000 Hz, mono or stereo, can be played" | "odtwarzane są tylko pliki WAV: 16 bitów, 44100 lub 48000 Hz, mono lub stereo"),
         }
     }
 }

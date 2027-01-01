@@ -31,6 +31,9 @@ fn header_word(image: &[u8], index: usize) -> u32 {
     u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]])
 }
 
+/// What `launch` says when the name means nothing to it.
+pub const NO_SUCH_PROGRAM: &str = "no such program";
+
 /// Start a program by name. `/bin/<name>.kxp` on disk is preferred; the
 /// copy built into the kernel is the fallback. A name containing a slash
 /// is taken as the path of a program file. `param` is handed to the
@@ -52,17 +55,17 @@ pub fn launch(name: &str, param: &str) -> Result<u32, &'static str> {
             // program the kernel was built with; a changed copy on disk is
             // set aside in favour of the copy inside the kernel.
             Some(program) if !same_contents(&image, program.image) => {
-                kcolor!(AMBER, "{} on disk differs from the system's own copy; running the system's copy.\n", path.as_str());
+                kcolor!(AMBER, "{} on disk differs from the system's own copy; running the system's copy.\n" | "{} na dysku różni się od kopii systemowej; uruchamiam kopię systemową.\n", path.as_str());
                 spawn(program.name, program.image, param)
             }
             Some(_) => spawn(short, &image, param),
             // Anything else runs only once the user has approved it.
             None if crate::tools::is_approved(&image) => spawn(short, &image, param),
-            None => Err("this program has not been approved (\"approve <file>\" allows it)"),
+            None => Err(tr!("this program has not been approved (\"approve <file>\" allows it)" | "ten program nie został dopuszczony (pozwala na to \"approve <plik>\")")),
         },
         Err(_) if !name.contains('/') => match builtin {
             Some(program) => spawn(program.name, program.image, param),
-            None => Err("no such program"),
+            None => Err(NO_SUCH_PROGRAM),
         },
         Err(error) => Err(error.text()),
     }
@@ -77,7 +80,7 @@ fn same_contents(a: &[u8], b: &[u8]) -> bool {
 /// Returns the thread id.
 pub fn spawn(name: &str, image: &[u8], param: &str) -> Result<u32, &'static str> {
     if image.len() < HEADER_SIZE || header_word(image, 0) != MAGIC {
-        return Err("not a KairOS program");
+        return Err(tr!("not a KairOS program" | "to nie jest program KairOS"));
     }
     let entry = header_word(image, 1);
     let sizes = (
@@ -85,28 +88,28 @@ pub fn spawn(name: &str, image: &[u8], param: &str) -> Result<u32, &'static str>
         header_word(image, 3).checked_sub(USER_BASE),
     );
     let (Some(file_size), Some(mem_size)) = sizes else {
-        return Err("damaged program header");
+        return Err(tr!("damaged program header" | "uszkodzony nagłówek programu"));
     };
     if file_size as usize > image.len() || mem_size < file_size || mem_size > MAX_IMAGE {
-        return Err("damaged program header");
+        return Err(tr!("damaged program header" | "uszkodzony nagłówek programu"));
     }
     if !(USER_BASE..USER_BASE + file_size).contains(&entry) {
-        return Err("entry point outside the program");
+        return Err(tr!("entry point outside the program" | "punkt startu leży poza programem"));
     }
 
-    let dir = paging::new_address_space().ok_or("out of memory")?;
+    let dir = paging::new_address_space().ok_or(tr!("out of memory" | "brak pamięci"))?;
     let pages = mem_size.div_ceil(PAGE_SIZE);
     let loaded = paging::map_user_pages(dir, USER_BASE, pages)
         && paging::map_user_pages(dir, STACK_TOP - STACK_PAGES * PAGE_SIZE, STACK_PAGES);
     if !loaded {
         paging::destroy_address_space(dir);
-        return Err("out of memory");
+        return Err(tr!("out of memory" | "brak pamięci"));
     }
 
     // Copy the image page by page through the kernel's one-to-one view of
     // physical memory; the new address space is not active yet.
     for (i, chunk) in image[..file_size as usize].chunks(PAGE_SIZE as usize).enumerate() {
-        let (phys, _) = paging::translate(dir, USER_BASE + i as u32 * PAGE_SIZE).ok_or("mapping lost")?;
+        let (phys, _) = paging::translate(dir, USER_BASE + i as u32 * PAGE_SIZE).ok_or(tr!("mapping lost" | "utracone odwzorowanie pamięci"))?;
         unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), phys as *mut u8, chunk.len()) };
     }
 
@@ -121,7 +124,7 @@ pub fn spawn(name: &str, image: &[u8], param: &str) -> Result<u32, &'static str>
         Some(id) => Ok(id),
         None => {
             paging::destroy_address_space(dir);
-            Err("too many threads")
+            Err(tr!("too many threads" | "za dużo wątków"))
         }
     }
 }
@@ -158,16 +161,12 @@ fn enter_user(entry: usize) {
     }
 }
 
-fn notice(text: core::fmt::Arguments) {
-    kcolor!(DIM, "[kernel] ");
-    kprintln!("{}", text);
-}
-
 /// SYS_EXIT: the program is done.
 pub fn exit(code: u32) -> ! {
     if code != 0 {
         if let Some((id, name)) = sched::current_summary() {
-            notice(format_args!("program {} (thread {}) exited with code {}", name.as_str(), id, code));
+            kcolor!(DIM, "[kernel] ");
+            kprintln!("program {} (thread {}) exited with code {}" | "program {} (wątek {}) zakończył się kodem {}", name.as_str(), id, code);
         }
     }
     sched::exit_current()
@@ -179,21 +178,21 @@ pub fn on_fault(frame: &Frame, fault_addr: u32) -> ! {
     let (id, name) = sched::current_summary().expect("user fault without a thread");
     kcolor!(DIM, "[kernel] ");
     kcolor!(AMBER, "{}", name.as_str());
-    kprintln!(" (thread {}) stopped at {:#010x}:", id, frame.eip);
+    kprintln!(" (thread {}) stopped at {:#010x}:" | " (wątek {}) zatrzymany pod {:#010x}:", id, frame.eip);
     match frame.int_no {
         14 => {
-            let action = if frame.err & 2 != 0 { "write to" } else { "read from" };
+            let action = if frame.err & 2 != 0 { tr!("write to" | "zapisu pod") } else { tr!("read from" | "odczytu spod") };
             let stack_bottom = STACK_TOP - STACK_PAGES * PAGE_SIZE;
             let reason = if !(USER_BASE..USER_END).contains(&fault_addr) {
-                "kernel memory is off limits"
+                tr!("kernel memory is off limits" | "pamięć jądra jest niedostępna")
             } else if (stack_bottom - 0x10_0000..stack_bottom).contains(&fault_addr) {
-                "stack overflow"
+                tr!("stack overflow" | "przepełnienie stosu")
             } else {
-                "address not mapped"
+                tr!("address not mapped" | "nieużywany adres")
             };
-            kprintln!("         tried to {} {:#010x} - {}", action, fault_addr, reason);
+            kprintln!("         tried to {} {:#010x} - {}" | "         próba {} {:#010x} - {}", action, fault_addr, reason);
         }
-        13 => kprintln!("         privileged instruction or protection violation"),
+        13 => kprintln!("         privileged instruction or protection violation" | "         zastrzeżony rozkaz albo naruszenie ochrony"),
         n => kprintln!("         {}", EXCEPTIONS[n as usize]),
     }
     sched::exit_current()

@@ -185,7 +185,7 @@ fn draw(window: &mut Window, calc: &Calc, held: Option<u8>) {
 
     let mut text = Text::<24>::new();
     if calc.error {
-        text.push_str("Error");
+        text.push_str(tr!("Error" | "Błąd"));
     } else if calc.entry.len() > 0 {
         text.push_str(calc.entry.as_str());
     } else {
@@ -221,7 +221,7 @@ fn draw(window: &mut Window, calc: &Calc, held: Option<u8>) {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Calculator") else {
-        print("calc needs the desktop.\n");
+        print(tr!("calc needs the desktop.\n" | "calc wymaga pulpitu.\n"));
         return;
     };
     let mut calc = Calc { entry: Text::new(), value: 0, pending: None, shown: 0, error: false };
@@ -246,6 +246,7 @@ fn main() {
                 }
             }
             Event::MouseUp { .. } => held = None,
+            Event::Redraw => {}
             _ => continue,
         }
         draw(&mut window, &calc, held);

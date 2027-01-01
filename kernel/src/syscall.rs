@@ -17,6 +17,8 @@ pub const SYS_ID: u32 = 5;
 pub const SYS_YIELD: u32 = 6;
 pub const SYS_CLOCK: u32 = 7;
 pub const SYS_DATE: u32 = 8;
+/// 0: English, 1: Polish.
+pub const SYS_LANGUAGE: u32 = 9;
 pub const SYS_WINDOW: u32 = 16;
 pub const SYS_PRESENT: u32 = 17;
 pub const SYS_EVENT: u32 = 18;
@@ -66,6 +68,7 @@ pub fn dispatch(frame: &mut Frame) {
             let now = rtc::now();
             now.year << 16 | now.month << 8 | now.day
         }
+        SYS_LANGUAGE => crate::lang::polish() as u32,
         SYS_WINDOW => window(frame.ebx, frame.ecx, frame.edx),
         SYS_RESIZABLE => uwin::allow_resize(sched::current_id()) as u32,
         SYS_RESIZE => {

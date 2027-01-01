@@ -16,7 +16,7 @@ use crate::input::{self, Key};
 use crate::sched::{self, State};
 use crate::util::{self, FmtBuf, Racy};
 use crate::uwin::{self, Event};
-use crate::{console, cpu, heap, memory, mouse, power, process, status, timer, CODENAME, VERSION};
+use crate::{console, cpu, heap, lang, memory, mouse, power, process, status, timer, CODENAME, VERSION};
 use alloc::vec::Vec;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -152,23 +152,35 @@ impl Window {
 enum Action {
     Open(Kind),
     Run(&'static str),
+    Language,
     Reboot,
 }
 
-const MENU: [(&str, Action); 12] = [
-    ("Terminal", Action::Open(Kind::Terminal)),
-    ("Files", Action::Run("files")),
-    ("Notes", Action::Run("notes")),
-    ("System Monitor", Action::Open(Kind::Monitor)),
-    ("Calculator", Action::Run("calc")),
-    ("Paint", Action::Run("paint")),
-    ("Mines", Action::Run("mines")),
-    ("Clock", Action::Run("clock")),
-    ("Chat", Action::Run("chat")),
-    ("Frania", Action::Open(Kind::Wash)),
-    ("About", Action::Open(Kind::About)),
-    ("Reboot", Action::Reboot),
+/// (English name, Polish name, what it does). Windows have these names too.
+const MENU: [(&str, &str, Action); 13] = [
+    ("Terminal", "Terminal", Action::Open(Kind::Terminal)),
+    ("Files", "Pliki", Action::Run("files")),
+    ("Notes", "Notatki", Action::Run("notes")),
+    ("System Monitor", "Monitor systemu", Action::Open(Kind::Monitor)),
+    ("Calculator", "Kalkulator", Action::Run("calc")),
+    ("Paint", "Paint", Action::Run("paint")),
+    ("Mines", "Saper", Action::Run("mines")),
+    ("Clock", "Zegar", Action::Run("clock")),
+    ("Chat", "Czat", Action::Run("chat")),
+    ("Frania", "Frania", Action::Open(Kind::Wash)),
+    ("About", "O systemie", Action::Open(Kind::About)),
+    // Named in the language it changes to.
+    ("Polski", "English", Action::Language),
+    ("Reboot", "Uruchom ponownie", Action::Reboot),
 ];
+
+/// A window's title in the language of the interface.
+fn title_text(title: &str) -> &str {
+    match MENU.iter().find(|(name, ..)| *name == title) {
+        Some((_, polish, _)) if lang::polish() => polish,
+        _ => title,
+    }
+}
 
 /// What the pointer is over, for highlighting.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -290,6 +302,8 @@ struct Desktop {
     dirty: Vec<Rect>,
     arrow_hold: i32,
     last_second: u32,
+    /// The language everything was last drawn in.
+    polish: bool,
     last_monitor: u32,
     last_spin: u32,
     spin_phase: usize,
@@ -327,6 +341,7 @@ impl Desktop {
             dirty: Vec::new(),
             arrow_hold: 0,
             last_second: u32::MAX,
+            polish: lang::polish(),
             last_monitor: 0,
             last_spin: 0,
             spin_phase: 0,
@@ -468,6 +483,9 @@ impl Desktop {
             Action::Run(name) => {
                 // The program opens its own window once it runs.
                 let _ = process::launch(name, "");
+            }
+            Action::Language => {
+                lang::choose(!lang::polish());
             }
             Action::Reboot => power::reboot(),
         }
@@ -759,7 +777,7 @@ impl Desktop {
             let on_start = self.start_rect().contains(px, py);
             self.set_menu(None);
             if let Some(i) = item {
-                self.activate(MENU[i].1);
+                self.activate(MENU[i].2);
             }
             if item.is_some() || on_start {
                 return;
@@ -956,7 +974,7 @@ impl Desktop {
             input::DOWN => self.menu = Some((selected + 1) % MENU.len()),
             input::ENTER => {
                 self.set_menu(None);
-                self.activate(MENU[selected].1);
+                self.activate(MENU[selected].2);
                 return;
             }
             input::ESC => {
@@ -1033,6 +1051,18 @@ impl Desktop {
             self.load.remove(0);
         }
         self.load.push((d_busy * 100 / d_total.max(1)).min(100) as u8);
+    }
+
+    /// After a change of language everything is drawn again.
+    fn handle_language(&mut self) {
+        if self.polish == lang::polish() {
+            return;
+        }
+        self.polish = !self.polish;
+        self.invalidate(self.screen);
+        for slot in 0..uwin::MAX_WINDOWS {
+            uwin::push_event(slot, uwin::Event { kind: uwin::EVENT_REDRAW, ..Default::default() });
+        }
     }
 
     fn handle_terminal(&mut self) {
@@ -1125,7 +1155,7 @@ impl Desktop {
             }
             let room = ((rect.w - 12) / CELL_W).max(1) as usize;
             let mut label = FmtBuf::<24>::new();
-            for c in window.title.as_str().chars().take(room) {
+            for c in title_text(window.title.as_str()).chars().take(room) {
                 let _ = label.write_char(c);
             }
             let text_clip = clip.intersect(&rect);
@@ -1135,11 +1165,11 @@ impl Desktop {
         let up = timer::uptime_secs();
         let (h, m, s) = status::clock();
         let mut text = FmtBuf::<48>::new();
-        let _ = write!(text, "up {}:{:02}:{:02}   {:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60, h, m, s);
+        let _ = twrite!(text, "up {}:{:02}:{:02}   {:02}:{:02}:{:02}" | "praca {}:{:02}:{:02}   {:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60, h, m, s);
         let x = self.screen.w - gfx::text_width(text.as_str()) - 12;
         gfx::text(&clip, x, 4, text.as_str(), TEXT);
         if POINTER_KEYS.get().active {
-            gfx::text(&clip, x - gfx::text_width("KEYS") - 16, 4, "KEYS", AMBER);
+            gfx::text(&clip, x - gfx::text_width("KEYS") - 16, 4, tr!("KEYS" | "KLAW"), AMBER);
         }
     }
 
@@ -1152,23 +1182,23 @@ impl Desktop {
         }
         gfx::fill(&clip, bar, BAR);
         let hints: &[(&str, &str)] = if self.menu.is_some() {
-            &[("Up/Down", "Select"), ("Enter", "Open"), ("Esc", "Close menu")]
+            &[(tr!("Up/Down" | "Góra/Dół"), tr!("Select" | "Wybór")), ("Enter", tr!("Open" | "Otwórz")), ("Esc", tr!("Close menu" | "Zamknij menu"))]
         } else if POINTER_KEYS.get().active {
             &[
-                ("Arrows", "Move pointer"),
-                ("Shift", "Slow"),
-                ("Space", "Left button"),
-                ("F", "Right button"),
-                ("F12", "Leave pointer mode"),
+                (tr!("Arrows" | "Strzałki"), tr!("Move pointer" | "Ruch wskaźnika")),
+                ("Shift", tr!("Slow" | "Wolniej")),
+                (tr!("Space" | "Spacja"), tr!("Left button" | "Lewy przycisk")),
+                ("F", tr!("Right button" | "Prawy przycisk")),
+                ("F12", tr!("Leave pointer mode" | "Koniec trybu wskaźnika")),
             ]
         } else {
             &[
                 ("F1", "Menu"),
-                ("F2", "Next window"),
-                ("F4", "Close window"),
-                ("F11", "Full size"),
-                ("Alt+Arrows", "Move window"),
-                ("F12", "Keyboard pointer"),
+                ("F2", tr!("Next window" | "Następne okno")),
+                ("F4", tr!("Close window" | "Zamknij okno")),
+                ("F11", tr!("Full size" | "Pełny rozmiar")),
+                (tr!("Alt+Arrows" | "Alt+Strzałki"), tr!("Move window" | "Przesuń okno")),
+                ("F12", tr!("Keyboard pointer" | "Mysz z klawiatury")),
             ]
         };
         let mut x = 12;
@@ -1188,7 +1218,8 @@ impl Desktop {
         gfx::shade(&clip, Rect::new(menu.x + SHADOW, menu.bottom(), menu.w - SHADOW, SHADOW), 150);
         gfx::fill(&clip, menu, TITLE);
         gfx::outline(&clip, menu, BORDER_ACTIVE);
-        for (i, (label, action)) in MENU.iter().enumerate() {
+        for (i, (english, polish, action)) in MENU.iter().enumerate() {
+            let label = if lang::polish() { polish } else { english };
             let rect = self.menu_item_rect(i);
             let selected = self.menu == Some(i);
             if selected {
@@ -1217,7 +1248,7 @@ impl Desktop {
         gfx::outline(&clip, rect, if focused { BORDER_ACTIVE } else { BORDER });
         let title = window.title_rect();
         gfx::fill(&clip, title, if focused { TITLE_ACTIVE } else { TITLE });
-        gfx::text(&clip, title.x + 9, title.y + 3, window.title.as_str(), if focused { AMBER } else { DIM });
+        gfx::text(&clip, title.x + 9, title.y + 3, title_text(window.title.as_str()), if focused { AMBER } else { DIM });
         if window.kind.closable() {
             let close = window.close_rect();
             let hot = self.hover == Hover::Close(window.id);
@@ -1342,7 +1373,7 @@ fn draw_monitor(clip: &Rect, client: Rect, load: &[u8]) {
 
     // Processor load as a bar chart, newest sample on the right.
     let _ = write!(value, "{} %", load.last().copied().unwrap_or(0));
-    stat_line(clip, client, y, "Processor", value.as_str());
+    stat_line(clip, client, y, tr!("Processor" | "Procesor"), value.as_str());
     y += 20;
     let chart = Rect::new(x, y, width, 44);
     gfx::fill(clip, chart, BAR);
@@ -1359,16 +1390,16 @@ fn draw_monitor(clip: &Rect, client: Rect, load: &[u8]) {
     let mem = memory::stats();
     let used = mem.total_frames - mem.free_frames;
     value = FmtBuf::new();
-    let _ = write!(value, "{} of {} MB", used / 256, mem.total_frames / 256);
-    stat_line(clip, client, y, "Memory", value.as_str());
+    let _ = twrite!(value, "{} of {} MB" | "{} z {} MB", used / 256, mem.total_frames / 256);
+    stat_line(clip, client, y, tr!("Memory" | "Pamięć"), value.as_str());
     y += 20;
     meter(clip, x, y, width, used, mem.total_frames, AMBER);
     y += 18;
 
     let h = heap::stats();
     value = FmtBuf::new();
-    let _ = write!(value, "{} of {} KB", h.used / 1024, heap::HEAP_SIZE / 1024);
-    stat_line(clip, client, y, "Kernel heap", value.as_str());
+    let _ = twrite!(value, "{} of {} KB" | "{} z {} KB", h.used / 1024, heap::HEAP_SIZE / 1024);
+    stat_line(clip, client, y, tr!("Kernel heap" | "Sterta jądra"), value.as_str());
     y += 20;
     meter(clip, x, y, width, h.used as u32, heap::HEAP_SIZE as u32, GREEN);
     y += 18;
@@ -1380,20 +1411,20 @@ fn draw_monitor(clip: &Rect, client: Rect, load: &[u8]) {
                 let _ = write!(value, "{}", config.ip);
             }
             _ if !status.link => {
-                let _ = write!(value, "cable unplugged");
+                let _ = twrite!(value, "cable unplugged" | "kabel odłączony");
             }
             _ => {
-                let _ = write!(value, "waiting for an address");
+                let _ = twrite!(value, "waiting for an address" | "oczekiwanie na adres");
             }
         },
         None => {
-            let _ = write!(value, "no card");
+            let _ = twrite!(value, "no card" | "brak karty");
         }
     }
-    stat_line(clip, client, y, "Network", value.as_str());
+    stat_line(clip, client, y, tr!("Network" | "Sieć"), value.as_str());
     y += 24;
 
-    gfx::text(clip, x, y, " ID  NAME        RING    STATE       CPU", CYAN);
+    gfx::text(clip, x, y, tr!(" ID  NAME        RING    STATE       CPU" | " ID  NAZWA       TRYB    STAN        CPU"), CYAN);
     y += CELL_H + 2;
     sched::list(|t| {
         let mut row = FmtBuf::<64>::new();
@@ -1403,7 +1434,7 @@ fn draw_monitor(clip: &Rect, client: Rect, load: &[u8]) {
             "{:>3}  {:<11} {:<7} {:<9} {:>3}.{} s",
             t.id,
             t.name.as_str(),
-            if t.user { "user" } else { "kernel" },
+            if t.user { tr!("user" | "użytk.") } else { tr!("kernel" | "jądro") },
             t.state.name(),
             ms / 1000,
             ms % 1000 / 100
@@ -1432,9 +1463,9 @@ fn draw_wash(clip: &Rect, client: Rect, phase: usize) {
         gfx::disc(clip, cx + cos * radius / 256, cy + sin * radius / 256, 13, color);
     }
     gfx::disc(clip, cx, cy, 5, 0x3A4A7A);
-    let label = "Spin cycle";
+    let label = tr!("Spin cycle" | "Wirowanie");
     gfx::text(clip, cx - gfx::text_width(label) / 2, client.y + 222, label, TEXT);
-    let note = "no water involved";
+    let note = tr!("no water involved" | "bez użycia wody");
     gfx::text(clip, cx - gfx::text_width(note) / 2, client.y + 242, note, DIM);
 }
 
@@ -1446,9 +1477,9 @@ fn draw_about(clip: &Rect, client: Rect) {
     let _ = write!(line, "KairOS {} \"{}\"", VERSION, CODENAME);
     gfx::text(clip, x, y, line.as_str(), AMBER);
     y += 26;
-    gfx::text(clip, x, y, "An operating system written from scratch.", TEXT);
+    gfx::text(clip, x, y, tr!("An operating system written from scratch." | "System operacyjny napisany od zera."), TEXT);
     y += 20;
-    gfx::text(clip, x, y, "x86, 32-bit, protected memory, preemptive.", TEXT);
+    gfx::text(clip, x, y, tr!("x86, 32-bit, protected memory, preemptive." | "x86, 32 bity, ochrona pamięci, wywłaszczanie."), TEXT);
     y += 26;
     let info = cpu::info();
     let name = if info.brand().is_empty() { info.vendor() } else { info.brand() };
@@ -1457,7 +1488,7 @@ fn draw_about(clip: &Rect, client: Rect) {
     gfx::text(clip, x, y, chip.as_str(), DIM);
     y += 20;
     line = FmtBuf::new();
-    let _ = write!(line, "{} MB of memory", memory::stats().usable_kb / 1024);
+    let _ = twrite!(line, "{} MB of memory" | "{} MB pamięci", memory::stats().usable_kb / 1024);
     gfx::text(clip, x, y, line.as_str(), DIM);
 }
 
@@ -1469,6 +1500,7 @@ fn desktop_thread(_: usize) {
         desktop.handle_keys();
         desktop.sync_user_windows();
         desktop.handle_time();
+        desktop.handle_language();
         desktop.handle_terminal();
         desktop.flush();
 
@@ -1477,7 +1509,8 @@ fn desktop_thread(_: usize) {
                 || input::raw_pending()
                 || TERMINAL_DIRTY.get().is_some()
                 || uwin::any_dirty()
-                || POINTER_KEYS.get().changed;
+                || POINTER_KEYS.get().changed
+                || desktop.polish != lang::polish();
             pending.then_some(())
         };
         // While an arrow key is held the pointer keeps moving, so come

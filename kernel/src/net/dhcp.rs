@@ -59,10 +59,10 @@ pub fn set_manual(manual: bool) {
 
 pub fn describe() -> &'static str {
     match STATE.get().phase {
-        Phase::Manual => "set by hand",
-        Phase::Start | Phase::Discovering => "looking for a DHCP server",
-        Phase::Requesting => "requesting an address",
-        Phase::Bound | Phase::Renewing => "assigned by DHCP",
+        Phase::Manual => tr!("set by hand" | "ustawiony ręcznie"),
+        Phase::Start | Phase::Discovering => tr!("looking for a DHCP server" | "szukanie serwera DHCP"),
+        Phase::Requesting => tr!("requesting an address" | "prośba o adres"),
+        Phase::Bound | Phase::Renewing => tr!("assigned by DHCP" | "przydzielony przez DHCP"),
     }
 }
 

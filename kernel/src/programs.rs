@@ -7,34 +7,36 @@
 pub struct Program {
     pub name: &'static str,
     pub about: &'static str,
+    pub about_pl: &'static str,
     pub image: &'static [u8],
 }
 
 macro_rules! program {
-    ($name:literal, $about:literal) => {
+    ($name:literal, $about:literal, $about_pl:literal) => {
         Program {
             name: $name,
             about: $about,
+            about_pl: $about_pl,
             image: include_bytes!(concat!("../../build/user/", $name, ".kxp")),
         }
     };
 }
 
 pub static PROGRAMS: &[Program] = &[
-    program!("hello", "prints a greeting and exits"),
-    program!("counter", "counts to five, one step every half second"),
-    program!("spin", "busy loop that never yields (stop it with Ctrl+C or kill)"),
-    program!("poke", "tries to overwrite kernel memory"),
-    program!("peek", "tries to read kernel memory"),
-    program!("priv", "tries to disable interrupts"),
-    program!("deep", "recurses until its stack runs out"),
-    program!("calc", "calculator (window)"),
-    program!("paint", "drawing board (window)"),
-    program!("mines", "minesweeper (window)"),
-    program!("clock", "analog clock (window)"),
-    program!("notes", "text editor (window)"),
-    program!("files", "file manager (window)"),
-    program!("chat", "conversation with a language model over its API (window)"),
+    program!("hello", "prints a greeting and exits", "wypisuje powitanie i kończy"),
+    program!("counter", "counts to five, one step every half second", "liczy do pięciu, krok co pół sekundy"),
+    program!("spin", "busy loop that never yields (stop it with Ctrl+C or kill)", "pętla, która nigdy nie oddaje procesora (przerywa ją Ctrl+C lub kill)"),
+    program!("poke", "tries to overwrite kernel memory", "próbuje pisać po pamięci jądra"),
+    program!("peek", "tries to read kernel memory", "próbuje czytać pamięć jądra"),
+    program!("priv", "tries to disable interrupts", "próbuje wyłączyć przerwania"),
+    program!("deep", "recurses until its stack runs out", "wywołuje sam siebie, aż skończy się stos"),
+    program!("calc", "calculator (window)", "kalkulator (okno)"),
+    program!("paint", "drawing board (window)", "rysowanie (okno)"),
+    program!("mines", "minesweeper (window)", "saper (okno)"),
+    program!("clock", "analog clock (window)", "zegar ze wskazówkami (okno)"),
+    program!("notes", "text editor (window)", "edytor tekstu (okno)"),
+    program!("files", "file manager (window)", "menedżer plików (okno)"),
+    program!("chat", "conversation with a language model over its API (window)", "rozmowa z modelem językowym przez API (okno)"),
 ];
 
 pub fn find(name: &str) -> Option<&'static Program> {

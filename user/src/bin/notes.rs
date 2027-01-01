@@ -57,7 +57,7 @@ struct Editor {
     /// Scrolled by hand: leave the cursor out of view until a key is pressed.
     loose: bool,
     path: Text<96>,
-    state: &'static str,
+    state: Both,
     state_color: u32,
 }
 
@@ -164,7 +164,7 @@ impl Editor {
     }
 
     fn modified(&mut self) {
-        self.state = "modified";
+        self.state = ("modified", "zmieniony");
         self.state_color = AMBER;
     }
 
@@ -207,10 +207,10 @@ impl Editor {
 
     fn save(&mut self) {
         if fs::write(self.path.as_str(), &self.text[..self.len]) {
-            self.state = "saved";
+            self.state = ("saved", "zapisany");
             self.state_color = GREEN;
         } else {
-            self.state = "could not save";
+            self.state = ("could not save", "nie udało się zapisać");
             self.state_color = RED;
         }
     }
@@ -232,8 +232,8 @@ impl Editor {
         window.fill(0, 0, width, height, BG);
         window.fill(0, 0, width, STATUS_H, BAR);
         window.text(MARGIN, 4, self.path.as_str(), TEXT);
-        let state_x = width - MARGIN - self.state.len() as i32 * GLYPH_W;
-        window.text(state_x, 4, self.state, self.state_color);
+        let state_x = width - MARGIN - text_width(pick(self.state)) as i32 * GLYPH_W;
+        window.text(state_x, 4, pick(self.state), self.state_color);
 
         for line in 0..self.lines.min(self.row_count - self.top) {
             let Row { start, end, .. } = self.rows[self.top + line];
@@ -250,11 +250,11 @@ impl Editor {
 
         window.fill(0, height - HINT_H, width, HINT_H, BAR);
         let x = window.text(MARGIN, height - HINT_H + 3, "F5", AMBER);
-        window.text(x + GLYPH_W, height - HINT_H + 3, "Save", DIM);
+        window.text(x + GLYPH_W, height - HINT_H + 3, tr!("Save" | "Zapisz"), DIM);
         let mut info = Text::<48>::new();
-        info.push_str("line ").push_num(row as u64 + 1, 1).push_str(", column ").push_num(col as u64 + 1, 1);
-        info.push_str("   ").push_num(self.len as u64, 1).push_str(" bytes");
-        window.text(width - MARGIN - info.len() as i32 * GLYPH_W, height - HINT_H + 3, info.as_str(), DIM);
+        info.push_str(tr!("line " | "wiersz ")).push_num(row as u64 + 1, 1).push_str(tr!(", column " | ", kolumna ")).push_num(col as u64 + 1, 1);
+        info.push_str(tr!("   " | "   bajtów: ")).push_num(self.len as u64, 1).push_str(tr!(" bytes" | ""));
+        window.text(width - MARGIN - text_width(info.as_str()) as i32 * GLYPH_W, height - HINT_H + 3, info.as_str(), DIM);
         window.present();
     }
 }
@@ -262,7 +262,7 @@ impl Editor {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Notes") else {
-        print("notes needs the desktop.\n");
+        print(tr!("notes needs the desktop.\n" | "notes wymaga pulpitu.\n"));
         return;
     };
     let mut editor = Editor {
@@ -276,7 +276,7 @@ fn main() {
         lines: 1,
         loose: false,
         path: Text::new(),
-        state: "new file",
+        state: ("new file", "nowy plik"),
         state_color: DIM,
     };
     let mut given = [0u8; 96];
@@ -286,11 +286,11 @@ fn main() {
     match fs::read(editor.path.as_str(), &mut editor.text[..]) {
         Some(size) if size <= CAPACITY && core::str::from_utf8(&editor.text[..size]).is_ok() => {
             editor.len = size;
-            editor.state = "saved";
+            editor.state = ("saved", "zapisany");
             editor.state_color = GREEN;
         }
         Some(_) => {
-            editor.state = "not a text file, or too large";
+            editor.state = ("not a text file, or too large", "to nie jest tekst albo plik jest za duży");
             editor.state_color = RED;
         }
         None => {}
@@ -330,6 +330,7 @@ fn main() {
             Event::Resize { width, height } => {
                 window.resize(width, height);
             }
+            Event::Redraw => {}
             _ => continue,
         }
         editor.draw(&mut window);

@@ -20,6 +20,7 @@ const BRUSHES: [i32; 3] = [1, 3, 7];
 const SWATCH: i32 = 26;
 const CLEAR_X: i32 = W - 70;
 const SAVE_X: i32 = W - 136;
+const SAVE: Both = ("Save", "Zapisz");
 const PICTURE: &str = "/home/picture.raw";
 
 struct Paint {
@@ -27,7 +28,7 @@ struct Paint {
     brush: usize,
     /// Last pen position while the button is held.
     last: Option<(i32, i32)>,
-    save_label: &'static str,
+    save_label: Both,
 }
 
 fn swatch_x(index: usize) -> i32 {
@@ -57,16 +58,16 @@ fn draw_toolbar(window: &mut Window, paint: &Paint) {
         }
     }
     window.fill(CLEAR_X, 7, 62, SWATCH, 0x26345E);
-    window.text_centered(CLEAR_X, 7, 62, SWATCH, "Clear", TEXT);
+    window.text_centered(CLEAR_X, 7, 62, SWATCH, tr!("Clear" | "Wyczyść"), TEXT);
     window.fill(SAVE_X, 7, 62, SWATCH, 0x26345E);
-    window.text_centered(SAVE_X, 7, 62, SWATCH, paint.save_label, TEXT);
+    window.text_centered(SAVE_X, 7, 62, SWATCH, pick(paint.save_label), TEXT);
     window.present_rect(0, 0, W, TOOLBAR);
 }
 
 /// Write the paper to disk as raw pixels.
 fn save(window: &mut Window, paint: &mut Paint) {
     let ok = fs::write(PICTURE, window.rows(TOOLBAR, H - TOOLBAR));
-    paint.save_label = if ok { "Saved" } else { "No disk" };
+    paint.save_label = if ok { ("Saved", "Gotowe") } else { ("No disk", "Brak") };
     draw_toolbar(window, paint);
 }
 
@@ -105,7 +106,7 @@ fn toolbar_click(window: &mut Window, paint: &mut Paint, x: i32) {
         save(window, paint);
         return;
     }
-    paint.save_label = "Save";
+    paint.save_label = SAVE;
     for i in 0..COLORS.len() {
         if (swatch_x(i)..swatch_x(i) + SWATCH).contains(&x) {
             paint.color = i;
@@ -122,10 +123,10 @@ fn toolbar_click(window: &mut Window, paint: &mut Paint, x: i32) {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Paint") else {
-        print("paint needs the desktop.\n");
+        print(tr!("paint needs the desktop.\n" | "paint wymaga pulpitu.\n"));
         return;
     };
-    let mut paint = Paint { color: 0, brush: 1, last: None, save_label: "Save" };
+    let mut paint = Paint { color: 0, brush: 1, last: None, save_label: SAVE };
     draw_toolbar(&mut window, &paint);
     if !load(&mut window) {
         clear(&mut window);
@@ -149,6 +150,7 @@ fn main() {
                 }
             }
             Event::MouseUp { .. } => paint.last = None,
+            Event::Redraw => draw_toolbar(&mut window, &paint),
             Event::Key(key) => {
                 match key {
                     k if (b'1' as u32..=b'8' as u32).contains(&k) => paint.color = (k - b'1' as u32) as usize,
@@ -161,7 +163,7 @@ fn main() {
                     }
                     _ => {}
                 }
-                paint.save_label = "Save";
+                paint.save_label = SAVE;
                 draw_toolbar(&mut window, &paint);
             }
             _ => {}

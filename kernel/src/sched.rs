@@ -31,11 +31,11 @@ pub enum State {
 impl State {
     pub fn name(self) -> &'static str {
         match self {
-            State::Ready => "ready",
-            State::Running => "running",
-            State::Sleeping => "sleeping",
-            State::Waiting => "waiting",
-            State::Dead => "dead",
+            State::Ready => tr!("ready" | "gotowy"),
+            State::Running => tr!("running" | "działa"),
+            State::Sleeping => tr!("sleeping" | "śpi"),
+            State::Waiting => tr!("waiting" | "czeka"),
+            State::Dead => tr!("dead" | "martwy"),
         }
     }
 }
@@ -425,12 +425,12 @@ pub fn exit_current() -> ! {
 pub fn kill(id: u32) -> Result<(), &'static str> {
     util::without_interrupts(|| {
         let me = current().id;
-        let thread = find(id).filter(|t| t.state != State::Dead).ok_or("no such thread")?;
+        let thread = find(id).filter(|t| t.state != State::Dead).ok_or(tr!("no such thread" | "nie ma takiego wątku"))?;
         if !thread.user {
-            return Err("kernel threads cannot be killed");
+            return Err(tr!("kernel threads cannot be killed" | "wątków jądra nie można zatrzymać"));
         }
         if thread.id == me {
-            return Err("a thread cannot kill itself this way");
+            return Err(tr!("a thread cannot kill itself this way" | "wątek nie może zatrzymać się w ten sposób"));
         }
         thread.state = State::Dead;
         notify_all();

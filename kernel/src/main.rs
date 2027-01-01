@@ -8,6 +8,9 @@
 
 extern crate alloc;
 
+#[macro_use]
+mod lang;
+
 mod apic;
 mod ata;
 mod audio;
@@ -52,7 +55,7 @@ use boot::BootInfo;
 use console::{AMBER, DIM, GREEN, RED};
 use core::panic::PanicInfo;
 
-pub const VERSION: &str = "0.12";
+pub const VERSION: &str = "0.13";
 pub const CODENAME: &str = "Frania";
 
 /// Boot log line: "[ ok ] description".
@@ -233,15 +236,16 @@ pub extern "C" fn kmain(magic: u32, info_ptr: *const BootInfo) -> ! {
     // console continues inside its terminal window.
     bochs::choose_size();
     programs::refresh();
+    lang::load();
     if wm::start() {
         banner();
         if !mouse::present() {
-            boot_warn!("No mouse found. F12 turns the arrow keys into a pointer.");
+            boot_warn!("{}", tr!("No mouse found. F12 turns the arrow keys into a pointer." | "Nie znaleziono myszy. F12 zamienia strzałki we wskaźnik."));
         }
     } else {
         kprintln!();
     }
-    kprintln!("  Type \"help\" for a list of commands.");
+    kprintln!("  Type \"help\" for a list of commands." | "  Lista poleceń: \"help\".");
     kprintln!();
 
     shell::run()

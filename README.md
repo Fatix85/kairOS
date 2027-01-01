@@ -3,7 +3,7 @@
 An operating system for x86 PCs, written from scratch: its own boot loader,
 its own kernel, no code from Linux, BSD or Windows.
 
-Current version: **0.12 "Frania"** (2026-12-28).
+Current version: **0.13 "Frania"** (2027-01-01).
 
 **Native Claude support:** the chat window is part of the system and talks to
 the Anthropic API directly, over the system's own TLS 1.3 and its own TCP/IP
@@ -18,6 +18,10 @@ Author: **Mateusz Fatek**. License: MIT (see `LICENSE`).
 where emoji were; since version 0.12 the system can show them.*
 
 ![The KairOS desktop](docs/screen-apps.png)
+
+*The interface in English. It can be switched to Polish at any time:*
+
+![The KairOS desktop in Polish](docs/screen-polish.png)
 
 ## What KairOS is
 
@@ -42,8 +46,8 @@ and not a clone of an existing one.
   what the `threads` command shows: a handful of threads. The system sends
   nothing to the network on its own account beyond asking for an address,
   and every request a program makes is logged (`net log`).
-- **Small.** About 23,000 lines of code. The kernel with its fourteen
-  built-in programs takes about 485 KB; the whole disk image is 16 MB, most
+- **Small.** About 28,000 lines of code, tools included. The kernel with its
+  fourteen built-in programs takes about 520 KB; the whole disk image is 16 MB, most
   of it empty. A Pentium-class processor and 8 MB of memory are enough.
 - **Private by design.** Checksums on data, file encryption, a password
   vault, a network switch and running only approved programs are parts of
@@ -54,7 +58,7 @@ QEMU emulator. It does not run Windows or Linux programs and has neither
 a web browser nor Wi-Fi. Nobody has measured its speed on real hardware yet.
 The full list of gaps is under "Known limitations" below.
 
-## What version 0.12 can do
+## What version 0.13 can do
 
 - starts from a disk or a USB stick through its own two-stage boot loader
   (BIOS) or its own UEFI loader (newer computers),
@@ -83,6 +87,8 @@ The full list of gaps is under "Known limitations" below.
   conversations,
 - has windowed applications that run outside the kernel: a text editor,
   a file manager, a calculator, Paint, Mines, a clock,
+- speaks English or Polish, switched while running; commands are the same in
+  both,
 - has a terminal with a scrollable history and a shell (`help` lists the
   commands), and a system monitor,
 - when the kernel fails, shows a readable screen, even after a stack
@@ -97,9 +103,9 @@ Ready-made images are in `images/`:
 
 | File | For |
 |---|---|
-| `kairos-0.12-frania.img` | the basic image (desktop) |
-| `kairos-0.12-frania-text.img` | fallback, always in 80x25 text mode |
-| `kairos-0.12-frania-uefi.img` | computers with UEFI only (no Legacy mode); files live on the stick's second partition |
+| `kairos-0.13-frania.img` | the basic image (desktop) |
+| `kairos-0.13-frania-text.img` | fallback, always in 80x25 text mode |
+| `kairos-0.13-frania-uefi.img` | computers with UEFI only (no Legacy mode); files live on the stick's second partition |
 
 ### In an emulator (no risk, on ordinary Windows)
 
@@ -119,11 +125,11 @@ Git ignores it; do not give it to anyone while there is a key on it.
 - `paste-into-kairos.bat` types the Windows clipboard into the active
   KairOS window.
 
-On Linux: `qemu-system-i386 -drive format=raw,file=images/kairos-0.12-frania.img -m 256`.
+On Linux: `qemu-system-i386 -drive format=raw,file=images/kairos-0.13-frania.img -m 256`.
 
 ### On a real computer
 
-1. Write `kairos-0.12-frania.img` to a USB stick with Rufus ("DD image" mode)
+1. Write `kairos-0.13-frania.img` to a USB stick with Rufus ("DD image" mode)
    or balenaEtcher. **The whole stick is overwritten.**
 2. In the BIOS settings of the test computer, allow starting from USB in
    Legacy/CSM mode (not pure UEFI) and "USB Legacy Support" for the keyboard
@@ -131,7 +137,7 @@ On Linux: `qemu-system-i386 -drive format=raw,file=images/kairos-0.12-frania.img
 3. Start the computer from the stick.
 
 For a computer without Legacy mode (most since about 2020), write
-`kairos-0.12-frania-uefi.img` in the same way, switch off Secure Boot in the
+`kairos-0.13-frania-uefi.img` in the same way, switch off Secure Boot in the
 UEFI settings and start from the stick. `docs/LAPTOP-TRIAL.md` has detailed
 instructions with a table of what may be seen and what it means.
 
@@ -172,6 +178,11 @@ wheel and the scroll bars scroll. Keys go to the active window.
 | Paint | draw with the button held, Save button | `1`-`8` color, `[` `]` brush, `c` clears, `s` saves |
 | Mines | left uncovers, right places a flag | arrows, Space, `f`, `n` new game |
 | Clock | - | - |
+
+The interface can be in English or Polish: choose "Polski" (or "English") in the
+menu, or type `language pl` (`language en`). Open windows change at once and the
+choice is remembered. Commands, the start-up log and the self-test stay in
+English.
 
 Letters with accents are typed with Alt. The Polish layer is on by default
 (Alt+L gives ł); `keys de` and `keys us` change or switch it off. The font
@@ -215,6 +226,7 @@ emoji drawn for this system.
 | `usb` | USB devices; `usb net rndis`, `ncm`, `ecm`, `auto`: how to talk to a telephone or adapter |
 | `pci` | devices on the PCI bus |
 | `keys [us\|de\|pl]` | letters under the Alt key |
+| `language [en\|pl]` | language of the interface |
 | `test` | kernel self-test |
 | `panic stack` | a deliberate kernel failure |
 
@@ -365,6 +377,7 @@ kernel/src/         kernel (Rust, no standard library)
   fs.rs               the KFS file system
   net/, tls/, crypto/ network stack, TLS 1.3, cryptography
   audio.rs            Intel HD Audio
+  lang.rs             language of the interface
   keyboard.rs, mouse.rs, serial.rs, timer.rs, rtc.rs, cpu.rs, input.rs
   shell.rs            the shell
 user/               user programs and their library (ring 3)

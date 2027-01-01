@@ -154,6 +154,12 @@ heard "sound: WAV file from disk"             "sound: (199.|200.) ms, (659|660) 
 kill $web $tls $old $rsa $dns
 rm -rf "$www"
 
+# The interface in Polish; commands stay English. The choice is kept.
+expect "language: Polish messages"             "Nieznane polecenie: nic" "language pl" nic
+expect "language: survives a restart"          "Wolne         13 MB" "language pl" reboot disk
+expect "language: back to English"             "Unknown command: nic" "language pl" "language en" nic
+expect "language: from the menu"               "Interfejs jest po polsku" "!f1 up up ret" "~1" language
+
 # Looking after data: snapshots, freezing, checking, sealing, approval.
 expect "snapshot: old version stays readable"   "one" "write /home/a one" "snapshot" "write /home/a two" "cat /.snapshots/1/home/a"
 expect "snapshot: restore, survives a restart"  "one" "write /home/a one" "snapshot" "write /home/a two" "snapshot restore 1" "reboot" "cat /home/a"

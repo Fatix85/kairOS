@@ -27,13 +27,13 @@ pub struct E820Entry {
 impl E820Entry {
     pub fn kind_name(&self) -> &'static str {
         match self.kind {
-            1 => "usable",
-            2 => "reserved",
-            3 => "ACPI reclaimable",
+            1 => tr!("usable" | "do użycia"),
+            2 => tr!("reserved" | "zastrzeżona"),
+            3 => tr!("ACPI reclaimable" | "ACPI do odzyskania"),
             4 => "ACPI NVS",
-            5 => "bad",
-            KIND_LOADER => "boot loader data",
-            _ => "unknown",
+            5 => tr!("bad" | "wadliwa"),
+            KIND_LOADER => tr!("boot loader data" | "dane programu startowego"),
+            _ => tr!("unknown" | "nieznana"),
         }
     }
 }

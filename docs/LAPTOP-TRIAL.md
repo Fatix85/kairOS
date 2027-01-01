@@ -20,7 +20,7 @@ sticks and disks (checked in `tools/check.sh`).
 
 ## Preparation
 
-1. Write `images/kairos-0.12-frania-uefi.img` to the stick with balenaEtcher or
+1. Write `images/kairos-0.13-frania-uefi.img` to the stick with balenaEtcher or
    Rufus ("DD image" mode).
 2. In the laptop's UEFI settings (F2 at start-up) switch off **Secure Boot**. If
    the Windows disk is encrypted with BitLocker, write its recovery key down

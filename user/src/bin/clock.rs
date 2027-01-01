@@ -63,7 +63,7 @@ fn draw(window: &mut Window, seconds: u32) {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Clock") else {
-        print("clock needs the desktop.\n");
+        print(tr!("clock needs the desktop.\n" | "clock wymaga pulpitu.\n"));
         return;
     };
     let mut shown = u32::MAX;

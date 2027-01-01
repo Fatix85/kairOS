@@ -28,17 +28,17 @@ pub enum Error {
 impl Error {
     pub fn text(self) -> &'static str {
         match self {
-            Error::Malformed => "the server's certificate is damaged",
-            Error::UnsupportedAlgorithm => "the server's certificate uses a key or signature type this version cannot check",
-            Error::UnsupportedExtension => "the server's certificate has a restriction this version cannot check",
-            Error::WrongHost => "the server's certificate is for a different host name",
-            Error::NotYetValid => "the server's certificate is not valid yet (is the computer's clock right?)",
-            Error::Expired => "the server's certificate has expired (is the computer's clock right?)",
-            Error::UnknownIssuer => "the server's certificate does not lead to a trusted authority",
-            Error::BadSignature => "a signature in the server's certificate chain is wrong",
-            Error::NotAnAuthority => "the server's certificate was issued by a certificate not allowed to issue any",
-            Error::ChainTooLong => "the server's certificate chain is too long",
-            Error::NoTrustedCertificates => "no trusted authorities are installed in /etc/trust",
+            Error::Malformed => tr!("the server's certificate is damaged" | "certyfikat serwera jest uszkodzony"),
+            Error::UnsupportedAlgorithm => tr!("the server's certificate uses a key or signature type this version cannot check" | "certyfikat serwera używa klucza lub podpisu, którego ta wersja nie umie sprawdzić"),
+            Error::UnsupportedExtension => tr!("the server's certificate has a restriction this version cannot check" | "certyfikat serwera ma ograniczenie, którego ta wersja nie umie sprawdzić"),
+            Error::WrongHost => tr!("the server's certificate is for a different host name" | "certyfikat serwera wystawiono na inną nazwę"),
+            Error::NotYetValid => tr!("the server's certificate is not valid yet (is the computer's clock right?)" | "certyfikat serwera nie jest jeszcze ważny (czy zegar komputera idzie dobrze?)"),
+            Error::Expired => tr!("the server's certificate has expired (is the computer's clock right?)" | "certyfikat serwera stracił ważność (czy zegar komputera idzie dobrze?)"),
+            Error::UnknownIssuer => tr!("the server's certificate does not lead to a trusted authority" | "certyfikat serwera nie prowadzi do zaufanego urzędu"),
+            Error::BadSignature => tr!("a signature in the server's certificate chain is wrong" | "podpis w łańcuchu certyfikatów serwera jest błędny"),
+            Error::NotAnAuthority => tr!("the server's certificate was issued by a certificate not allowed to issue any" | "certyfikat serwera wystawiono certyfikatem, który nie ma do tego prawa"),
+            Error::ChainTooLong => tr!("the server's certificate chain is too long" | "łańcuch certyfikatów serwera jest za długi"),
+            Error::NoTrustedCertificates => tr!("no trusted authorities are installed in /etc/trust" | "w /etc/trust nie ma zaufanych urzędów"),
         }
     }
 }
@@ -278,7 +278,7 @@ impl<'a> Certificate<'a> {
             let value = Reader(&self.subject[at + 5..]).next().ok()?;
             core::str::from_utf8(value.body).ok()
         };
-        find(3).or_else(|| find(10)).or_else(|| find(11)).unwrap_or("(unnamed)")
+        find(3).or_else(|| find(10)).or_else(|| find(11)).unwrap_or(tr!("(unnamed)" | "(bez nazwy)"))
     }
 
     fn check_dates(&self, now: u64) -> Result<(), Error> {

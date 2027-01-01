@@ -136,14 +136,14 @@ fn draw(window: &mut Window, game: &Game) {
     window.fill(0, 0, W, HEADER, BG);
     let flags = game.flag.iter().filter(|&&f| f).count();
     let mut left = Text::<24>::new();
-    left.push_str("Mines ").push_num(MINES.saturating_sub(flags) as u64, 2);
+    left.push_str(tr!("Mines " | "Miny ")).push_num(MINES.saturating_sub(flags) as u64, 2);
     window.text(10, 12, left.as_str(), TEXT);
     let (status, color) = match game.phase {
-        Phase::Won => ("Cleared!", GREEN),
-        Phase::Lost => ("Boom.", RED),
-        _ => ("N: new game", 0x7A8499),
+        Phase::Won => (tr!("Cleared!" | "Wygrana!"), GREEN),
+        Phase::Lost => (tr!("Boom." | "Bum."), RED),
+        _ => (tr!("N: new game" | "N: nowa gra"), 0x7A8499),
     };
-    window.text(W - 10 - status.len() as i32 * GLYPH_W, 12, status, color);
+    window.text(W - 10 - text_width(status) as i32 * GLYPH_W, 12, status, color);
 
     for cell in 0..SIZE * SIZE {
         let (x, y) = ((cell % SIZE) as i32 * CELL, HEADER + (cell / SIZE) as i32 * CELL);
@@ -185,7 +185,7 @@ fn cell_at(x: i32, y: i32) -> Option<usize> {
 #[no_mangle]
 fn main() {
     let Some(mut window) = Window::open(W, H, "Mines") else {
-        print("mines needs the desktop.\n");
+        print(tr!("mines needs the desktop.\n" | "mines wymaga pulpitu.\n"));
         return;
     };
     let mut game = Game::new(uptime_ms());
@@ -217,6 +217,7 @@ fn main() {
                     _ => continue,
                 }
             }
+            Event::Redraw => {}
             _ => continue,
         }
         draw(&mut window, &game);

@@ -1,6 +1,6 @@
 # KairOS on the ASUS Zenbook Pro Duo 15 OLED (UX582ZW)
 
-Written on 2026-11-10, updated for version 0.12. The hardware data comes from
+Written on 2026-11-10, updated for version 0.13. The hardware data comes from
 Windows (processor, graphics, Wi-Fi, disk, memory) and from public descriptions
 of the model. Items marked "to be confirmed" need the list of devices of this
 very machine, which `list-hardware.bat` writes to `hardware.txt`.

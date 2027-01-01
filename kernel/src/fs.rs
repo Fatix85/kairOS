@@ -77,21 +77,21 @@ pub enum Error {
 impl Error {
     pub fn text(self) -> &'static str {
         match self {
-            Error::NoDisk => "no disk with a file system",
-            Error::NotFound => "no such file or directory",
-            Error::NotADirectory => "not a directory",
-            Error::IsADirectory => "is a directory",
-            Error::Exists => "already exists",
-            Error::NotEmpty => "directory not empty",
-            Error::NoSpace => "disk full",
-            Error::NoMemory => "not enough memory",
-            Error::TooLarge => "file too large",
-            Error::BadName => "invalid name",
-            Error::Corrupt => "data on disk is damaged (checksum mismatch)",
-            Error::Io => "disk read or write failed",
-            Error::Frozen => "not possible while the disk is frozen",
-            Error::ReadOnly => "snapshots cannot be changed",
-            Error::TooMany => "no room for another snapshot (drop one first)",
+            Error::NoDisk => tr!("no disk with a file system" | "brak dysku z systemem plików"),
+            Error::NotFound => tr!("no such file or directory" | "nie ma takiego pliku ani folderu"),
+            Error::NotADirectory => tr!("not a directory" | "to nie jest folder"),
+            Error::IsADirectory => tr!("is a directory" | "to jest folder"),
+            Error::Exists => tr!("already exists" | "już istnieje"),
+            Error::NotEmpty => tr!("directory not empty" | "folder nie jest pusty"),
+            Error::NoSpace => tr!("disk full" | "dysk pełny"),
+            Error::NoMemory => tr!("not enough memory" | "za mało pamięci"),
+            Error::TooLarge => tr!("file too large" | "plik za duży"),
+            Error::BadName => tr!("invalid name" | "niedozwolona nazwa"),
+            Error::Corrupt => tr!("data on disk is damaged (checksum mismatch)" | "dane na dysku są uszkodzone (niezgodna suma kontrolna)"),
+            Error::Io => tr!("disk read or write failed" | "błąd odczytu lub zapisu dysku"),
+            Error::Frozen => tr!("not possible while the disk is frozen" | "niemożliwe, gdy dysk jest zamrożony"),
+            Error::ReadOnly => tr!("snapshots cannot be changed" | "migawek nie można zmieniać"),
+            Error::TooMany => tr!("no room for another snapshot (drop one first)" | "nie ma miejsca na kolejną migawkę (najpierw usuń którąś)"),
         }
     }
 }
@@ -1297,11 +1297,11 @@ pub fn on_new_storage() {
 /// Where the files are, in a few words.
 pub fn place() -> &'static str {
     match FS.get() {
-        Some(fs) if fs.drive.gone() => "on a USB stick that has been pulled out",
-        Some(fs) if fs.drive.on_usb() => "on a USB stick",
-        Some(fs) if fs.drive.in_memory() => "in memory only: changes are lost at power-off",
-        Some(_) => "on the hard disk",
-        None => "nowhere",
+        Some(fs) if fs.drive.gone() => tr!("on a USB stick that has been pulled out" | "na pendrivie, który został wyjęty"),
+        Some(fs) if fs.drive.on_usb() => tr!("on a USB stick" | "na pendrivie"),
+        Some(fs) if fs.drive.in_memory() => tr!("in memory only: changes are lost at power-off" | "tylko w pamięci: zmiany znikną po wyłączeniu"),
+        Some(_) => tr!("on the hard disk" | "na dysku twardym"),
+        None => tr!("nowhere" | "nigdzie"),
     }
 }
 

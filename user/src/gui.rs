@@ -41,6 +41,8 @@ pub enum Event {
     /// The window has a new size (after `allow_resize`): call `resize`,
     /// then draw everything.
     Resize { width: i32, height: i32 },
+    /// Everything should be drawn again: the language has changed.
+    Redraw,
 }
 
 pub const KEY_F3: u32 = 0x11_0103;
@@ -198,6 +200,7 @@ impl Window {
             2 => Event::MouseDown { x, y, button: c },
             3 => Event::MouseUp { x, y, button: c },
             5 => Event::Wheel(c as i32),
+            7 => Event::Redraw,
             6 => Event::Resize { width: x, height: y },
             4 => Event::MouseMove { x, y, buttons: c },
             _ => Event::None,

@@ -29,7 +29,7 @@ A hobby operating system for PCs that is entirely its own:
 | Architecture | One code base. A 32-bit kernel now, from the Pentium up; since 0.9 it also starts through UEFI. A 64-bit build is left for later. |
 | Programming language | Rust plus as little assembly as possible. |
 | Target hardware | The code is written for the architecture, not for one machine. The test machine is an ASUS Zenbook Pro Duo (`docs/HARDWARE-UX582ZW.md`). |
-| Language of the system | Commands, program names and comments in the code are English. Keyboard layers for letters with accents: `keys us\|de\|pl`. |
+| Language of the system | Commands, program names and comments in the code are English. The interface is English or Polish (since 0.13); in the code both texts stand side by side. Keyboard layers for letters with accents: `keys us\|de\|pl`. |
 | Language of the documents | English since January 2027 (Polish before). |
 | Working without a mouse | As on UEFI screens: everything can be done with the keyboard alone (function keys, arrows, Enter, Esc), a legend of keys is always visible at the bottom, and F12 turns the arrows into a pointer with Space as its button. A mouse works alongside. |
 | Openness | The code has been public since December 2026 (github.com/Fatix85/kairOS, MIT license). The formats remain the system's own: boot protocol, program format, file system, system calls. |
@@ -59,7 +59,7 @@ The direction it is meant to take:
 
 ## Targets in numbers
 
-- a kernel below 1 MB (now about 485 KB, built-in programs included), the
+- a kernel below 1 MB (now about 520 KB, built-in programs included), the
   whole system without a model below 32 MB,
 - from start to desktop in 3 seconds (not measured on real hardware),
 - working in 64 MB of memory (now: 8 MB, comfortable from 32 MB).
@@ -95,6 +95,7 @@ this list at first; it is now the last step of `docs/INTERNET.md`.
 | 0.10 | PAE, 4K screens, the processor's clock; USB: keyboards, mice, hubs, sticks, network through a telephone |
 | 0.11 | terminal with a history, windows of any size, chat settings, updates in place |
 | 0.12 | a fuller font and emoji, Polish letters on the keyboard from the start, kept conversations |
+| 0.13 | the interface in English or Polish |
 
 What comes next: `docs/DESIGN-1.0.md` (order of versions) and
 `docs/INTERNET.md` (the laptop).

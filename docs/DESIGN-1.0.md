@@ -1,6 +1,6 @@
 # Design: the way to a comfortable system (KairOS 1.0)
 
-First written on 2026-11-10, updated for version 0.12. This document describes
+First written on 2026-11-10, updated for version 0.13. This document describes
 what KairOS lacks for everyday use and how the missing parts are meant to work.
 It is a design: what has been done since is marked; the rest is not written yet.
 
@@ -104,7 +104,7 @@ The principle: simple and tight, without inheriting the history of Unix.
 
 ## Order
 
-Versions up to 0.12 are described in `docs/WORK-LOG.md`. After 0.10 the order was
+Versions up to 0.13 are described in `docs/WORK-LOG.md`. After 0.10 the order was
 changed by what using the system showed: the terminal, windows and chat came
 before accounts.
 

@@ -119,11 +119,11 @@ static ADAPTER: Racy<Option<Adapter>> = Racy::new(None);
 pub fn protocol_name() -> &'static str {
     match ADAPTER.get() {
         Some(adapter) => match adapter.protocol {
-            Protocol::Ncm => "network (NCM)",
-            Protocol::Ecm => "network (ECM)",
-            Protocol::Rndis => "network (RNDIS)",
+            Protocol::Ncm => tr!("network (NCM)" | "sieć (NCM)"),
+            Protocol::Ecm => tr!("network (ECM)" | "sieć (ECM)"),
+            Protocol::Rndis => tr!("network (RNDIS)" | "sieć (RNDIS)"),
         },
-        None => "network",
+        None => tr!("network" | "sieć"),
     }
 }
 

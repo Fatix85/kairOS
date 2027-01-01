@@ -4,7 +4,7 @@ use crate::console::{self, AMBER, CYAN, DIM, FG, GREEN, RED, WHITE};
 use crate::input::{self, BACKSPACE, CTRL_C, DOWN, ENTER, UP};
 use crate::keyboard::{self, Layout};
 use crate::{boot, cpu, font, fs, heap, kcolor, kprint, kprintln, memory, paging, power, process, programs};
-use crate::{netcmd, sched, status, timer, tools, util, wm};
+use crate::{lang, netcmd, sched, status, timer, tools, util, wm};
 use crate::{CODENAME, VERSION};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -108,6 +108,7 @@ fn execute(line: &str) {
         "glyphs" => glyphs(),
         "colors" => colors(),
         "keys" => keys(args),
+        "language" => language(args),
         "ls" => list_files(args),
         "cat" => show_file(args),
         "write" => write_file(args),
@@ -157,75 +158,76 @@ fn execute(line: &str) {
         // Anything else may be the name of a program.
         _ => {
             if !run_program(line, false, false) {
-                kcolor!(RED, "Unknown command: ");
+                kcolor!(RED, "Unknown command: " | "Nieznane polecenie: ");
                 kprintln!("{}", command);
-                kprintln!("Type \"help\" for a list of commands.");
+                kprintln!("Type \"help\" for a list of commands." | "Lista poleceń: \"help\".");
             }
         }
     }
 }
 
 fn help() {
-    const COMMANDS: &[(&str, &str)] = &[
-        ("help", "this list"),
-        ("system", "version, processor, memory, video"),
-        ("memory", "BIOS memory map, frames and heap"),
-        ("time", "date, time of day and uptime"),
-        ("clear", "clear the screen"),
-        ("echo <text>", "print text"),
-        ("base <radix> <number>", "write a number in any base from 2 to 36"),
-        ("glyphs", "accented letters and the full font table"),
-        ("colors", "color palette"),
-        ("keys [us|de|pl]", "show or set the right-Alt letter layer"),
-        ("ls [path]", "list a directory"),
-        ("cat <file>", "print a text file"),
-        ("write <file> <text>", "create a file or replace its contents"),
-        ("append <file> <text>", "add a line to the end of a file"),
-        ("mkdir <path>", "create a directory"),
-        ("rm <path>", "delete a file or an empty directory"),
-        ("cp <from> <to>", "copy a file"),
-        ("sum <file>", "size and CRC-32 checksum of a file"),
-        ("mkfile <file> <MB>", "create a file of the given size with test data"),
-        ("disk [grow]", "file system size and free space; grow it to fill the drive"),
-        ("snapshot [name|list|restore n|drop n]", "keep the present state of all files; go back to it"),
-        ("freeze / thaw", "make nothing permanent until thawed (a restart discards it)"),
-        ("scrub", "check every block on the disk against its checksum"),
-        ("hash <file>", "SHA-256 fingerprint of a file"),
-        ("dupes [dir]", "find files with identical contents"),
-        ("seal <file> / unseal <file>.sealed", "encrypt a file with a passphrase; decrypt it"),
-        ("vault [add|new|show|remove <name>]", "encrypted store for passwords and keys"),
-        ("approve <program>", "allow a program that did not come with the system to run"),
-        ("net [dhcp|static|dns]", "network card, address and neighbours; change settings"),
-        ("net log / net off / net on", "what was requested from the network; cut all traffic"),
-        ("ping <host> [count]", "check that a host answers"),
-        ("resolve <name>", "look up the address of a host name"),
-        ("fetch <url> [file]", "get a document over HTTP or HTTPS; print it or save it"),
-        ("trust", "list the certificate authorities trusted for HTTPS"),
-        ("post <url> <file>", "send a file over HTTP and print the reply"),
-        ("screen [auto|<width>x<height>]", "size of the picture, where it can be chosen (emulators)"),
-        ("pci", "list devices on the PCI bus"),
-        ("usb [net auto|ncm|ecm|rndis]", "list USB devices; how to talk to a network adapter"),
-        ("sound [nodes]", "sound card and its outputs; the chip's own description"),
-        ("volume <0-100>", "set the loudness"),
-        ("beep [Hz] [ms]", "play a tone"),
-        ("play <file.wav>", "play a sound file (16-bit, 44100 or 48000 Hz)"),
-        ("programs", "list built-in programs (calc, paint, mines, clock open windows)"),
-        ("run <program>", "run a program and wait for it (Ctrl+C stops it)"),
-        ("bg <program>", "run a program in the background"),
-        ("threads", "list threads"),
-        ("kill <id>", "stop a user program"),
-        ("test", "kernel self-test"),
-        ("frania", "wash cycle"),
-        ("panic [rust|stack|null]", "crash the kernel on purpose"),
-        ("reboot", "restart the computer"),
+    let commands: &[(&str, &str)] = &[
+        ("help", tr!("this list" | "ta lista")),
+        ("system", tr!("version, processor, memory, video" | "wersja, procesor, pamięć, obraz")),
+        ("memory", tr!("BIOS memory map, frames and heap" | "mapa pamięci z BIOS-u, ramki i sterta")),
+        ("time", tr!("date, time of day and uptime" | "data, godzina i czas pracy")),
+        ("clear", tr!("clear the screen" | "czyści ekran")),
+        ("echo <text>", tr!("print text" | "wypisuje tekst")),
+        ("base <radix> <number>", tr!("write a number in any base from 2 to 36" | "zapis liczby w systemie o podstawie od 2 do 36")),
+        ("glyphs", tr!("accented letters and the full font table" | "litery ze znakami i cała tablica czcionki")),
+        ("colors", tr!("color palette" | "paleta kolorów")),
+        ("keys [us|de|pl]", tr!("show or set the right-Alt letter layer" | "litery pod klawiszem Alt: podgląd i zmiana")),
+        ("language [en|pl]", tr!("language of the interface; commands stay the same" | "język interfejsu; polecenia zostają te same")),
+        ("ls [path]", tr!("list a directory" | "zawartość folderu")),
+        ("cat <file>", tr!("print a text file" | "wypisuje plik tekstowy")),
+        ("write <file> <text>", tr!("create a file or replace its contents" | "tworzy plik albo zastępuje jego treść")),
+        ("append <file> <text>", tr!("add a line to the end of a file" | "dopisuje wiersz na końcu pliku")),
+        ("mkdir <path>", tr!("create a directory" | "tworzy folder")),
+        ("rm <path>", tr!("delete a file or an empty directory" | "usuwa plik albo pusty folder")),
+        ("cp <from> <to>", tr!("copy a file" | "kopiuje plik")),
+        ("sum <file>", tr!("size and CRC-32 checksum of a file" | "rozmiar i suma CRC-32 pliku")),
+        ("mkfile <file> <MB>", tr!("create a file of the given size with test data" | "tworzy plik próbny o podanym rozmiarze")),
+        ("disk [grow]", tr!("file system size and free space; grow it to fill the drive" | "rozmiar i wolne miejsce; rozciągnięcie na cały dysk")),
+        ("snapshot [name|list|restore n|drop n]", tr!("keep the present state of all files; go back to it" | "zapamiętuje stan wszystkich plików; powrót do niego")),
+        ("freeze / thaw", tr!("make nothing permanent until thawed (a restart discards it)" | "nic nie zostaje na stałe aż do \"thaw\" (restart cofa zmiany)")),
+        ("scrub", tr!("check every block on the disk against its checksum" | "sprawdza sumę kontrolną każdego bloku na dysku")),
+        ("hash <file>", tr!("SHA-256 fingerprint of a file" | "odcisk SHA-256 pliku")),
+        ("dupes [dir]", tr!("find files with identical contents" | "szuka plików o tej samej treści")),
+        ("seal <file> / unseal <file>.sealed", tr!("encrypt a file with a passphrase; decrypt it" | "szyfruje plik hasłem; odszyfrowuje go")),
+        ("vault [add|new|show|remove <name>]", tr!("encrypted store for passwords and keys" | "zaszyfrowany sejf na hasła i klucze")),
+        ("approve <program>", tr!("allow a program that did not come with the system to run" | "dopuszcza program spoza systemu")),
+        ("net [dhcp|static|dns]", tr!("network card, address and neighbours; change settings" | "karta sieciowa, adres i sąsiedzi; zmiana ustawień")),
+        ("net log / net off / net on", tr!("what was requested from the network; cut all traffic" | "co wychodziło do sieci; odcięcie całego ruchu")),
+        ("ping <host> [count]", tr!("check that a host answers" | "sprawdza, czy komputer odpowiada")),
+        ("resolve <name>", tr!("look up the address of a host name" | "podaje adres dla nazwy")),
+        ("fetch <url> [file]", tr!("get a document over HTTP or HTTPS; print it or save it" | "pobiera dokument przez HTTP(S): na ekran lub do pliku")),
+        ("trust", tr!("list the certificate authorities trusted for HTTPS" | "urzędy certyfikacji, którym system ufa")),
+        ("post <url> <file>", tr!("send a file over HTTP and print the reply" | "wysyła plik przez HTTP i wypisuje odpowiedź")),
+        ("screen [auto|<width>x<height>]", tr!("size of the picture, where it can be chosen (emulators)" | "rozmiar obrazu, jeśli da się go wybrać (emulatory)")),
+        ("pci", tr!("list devices on the PCI bus" | "urządzenia na szynie PCI")),
+        ("usb [net auto|ncm|ecm|rndis]", tr!("list USB devices; how to talk to a network adapter" | "urządzenia USB; sposób rozmowy z kartą sieciową")),
+        ("sound [nodes]", tr!("sound card and its outputs; the chip's own description" | "karta dźwiękowa i jej wyjścia; opis układu")),
+        ("volume <0-100>", tr!("set the loudness" | "głośność")),
+        ("beep [Hz] [ms]", tr!("play a tone" | "ton próbny")),
+        ("play <file.wav>", tr!("play a sound file (16-bit, 44100 or 48000 Hz)" | "odtwarza plik WAV (16 bitów, 44,1 lub 48 kHz)")),
+        ("programs", tr!("list built-in programs (calc, paint, mines, clock open windows)" | "wbudowane programy (część ma okna)")),
+        ("run <program>", tr!("run a program and wait for it (Ctrl+C stops it)" | "uruchamia program i czeka na koniec (Ctrl+C przerywa)")),
+        ("bg <program>", tr!("run a program in the background" | "uruchamia program w tle")),
+        ("threads", tr!("list threads" | "lista wątków")),
+        ("kill <id>", tr!("stop a user program" | "zatrzymuje program użytkownika")),
+        ("test", tr!("kernel self-test" | "autotest jądra")),
+        ("frania", tr!("wash cycle" | "cykl prania")),
+        ("panic [rust|stack|null]", tr!("crash the kernel on purpose" | "celowa awaria jądra")),
+        ("reboot", tr!("restart the computer" | "uruchamia komputer ponownie")),
     ];
-    kprintln!("Commands:");
-    for (name, description) in COMMANDS {
+    kprintln!("Commands:" | "Polecenia:");
+    for (name, description) in commands {
         kprint!("  ");
         kcolor!(AMBER, "{:<41}", name);
         kprintln!("{}", description);
     }
-    kcolor!(DIM, "Up and down arrows recall earlier commands. A program name alone runs it.\n");
+    kcolor!(DIM, "Up and down arrows recall earlier commands. A program name alone runs it.\n" | "Strzałki w górę i w dół przywołują poprzednie polecenia. Sama nazwa programu go uruchamia.\n");
 }
 
 fn label(name: &str) {
@@ -241,15 +243,15 @@ fn system() {
     label("System");
     kprintln!("KairOS {} \"{}\" (x86, 32-bit)", VERSION, CODENAME);
 
-    label("Processor");
+    label(tr!("Processor" | "Procesor"));
     if !cpu.has_cpuid {
-        kprintln!("not identified (no CPUID)");
+        kprintln!("not identified (no CPUID)" | "nierozpoznany (brak CPUID)");
     } else {
         let name = if cpu.brand().is_empty() { cpu.vendor() } else { cpu.brand() };
         kprintln!("{}", name);
         label("");
-        kprintln!("{}, family {}, model {}, stepping {}", cpu.vendor(), cpu.family, cpu.model, cpu.stepping);
-        label("Extensions");
+        kprintln!("{}, family {}, model {}, stepping {}" | "{}, rodzina {}, model {}, wersja {}", cpu.vendor(), cpu.family, cpu.model, cpu.stepping);
+        label(tr!("Extensions" | "Rozszerzenia"));
         for (name, present) in cpu.features() {
             if present {
                 kprint!("{} ", name);
@@ -258,28 +260,28 @@ fn system() {
         kprintln!();
     }
 
-    label("Memory");
-    kprintln!("{} MB usable, {} of {} frames free", mem.usable_kb / 1024, mem.free_frames, mem.total_frames);
+    label(tr!("Memory" | "Pamięć"));
+    kprintln!("{} MB usable, {} of {} frames free" | "{} MB do użycia, wolne ramki: {} z {}", mem.usable_kb / 1024, mem.free_frames, mem.total_frames);
     if mem.usable_kb / 1024 > mem.managed_kb / 1024 + 1 {
         label("");
-        kprintln!("this version manages the first {} MB only", mem.managed_kb / 1024);
+        kprintln!("this version manages the first {} MB only" | "ta wersja używa tylko pierwszych {} MB", mem.managed_kb / 1024);
     }
 
-    label("Paging");
+    label(tr!("Paging" | "Stronicowanie"));
     if paging::pae() {
-        kprintln!("extended (PAE): devices above 4 GB can be reached");
+        kprintln!("extended (PAE): devices above 4 GB can be reached" | "rozszerzone (PAE): urządzenia powyżej 4 GB są dostępne");
     } else {
-        kprintln!("classic: devices up to 4 GB");
+        kprintln!("classic: devices up to 4 GB" | "klasyczne: urządzenia do 4 GB");
     }
 
-    label("Video");
+    label(tr!("Video" | "Obraz"));
     let mut video = util::FmtBuf::<96>::new();
     let _ = console::describe(&mut video);
     kprintln!("{}", video.as_str());
 
-    label("Kernel");
+    label(tr!("Kernel" | "Jądro"));
     kprintln!(
-        "{:#x}-{:#x}: code and data {} KB, working memory {} KB",
+        "{:#x}-{:#x}: code and data {} KB, working memory {} KB" | "{:#x}-{:#x}: kod i dane {} KB, pamięć robocza {} KB",
         start,
         end,
         (image_end - start) / 1024,
@@ -287,25 +289,25 @@ fn system() {
     );
 
     if crate::boot::uefi() {
-        label("Started by");
-        kprintln!("UEFI firmware");
+        label(tr!("Started by" | "Start przez"));
+        kprintln!("UEFI firmware" | "oprogramowanie UEFI");
     } else {
-        label("Boot drive");
-        kprintln!("{:#04x} (BIOS number)", info.boot_drive);
+        label(tr!("Boot drive" | "Dysk startowy"));
+        kprintln!("{:#04x} (BIOS number)" | "{:#04x} (numer w BIOS-ie)", info.boot_drive);
     }
 
-    label("Clock");
+    label(tr!("Clock" | "Zegar"));
     match crate::apic::clock() {
-        crate::apic::Clock::Pit => kprintln!("timer 8253"),
-        crate::apic::Clock::PitThroughApic => kprintln!("timer 8253 through the local APIC"),
-        crate::apic::Clock::Local(rate) => kprintln!("local APIC timer, {}.{:02} MHz", rate / 62_500, rate % 62_500 / 625),
-        crate::apic::Clock::Dead => kprintln!("none"),
+        crate::apic::Clock::Pit => kprintln!("timer 8253" | "układ 8253"),
+        crate::apic::Clock::PitThroughApic => kprintln!("timer 8253 through the local APIC" | "układ 8253 przez lokalny APIC"),
+        crate::apic::Clock::Local(rate) => kprintln!("local APIC timer, {}.{:02} MHz" | "zegar lokalnego APIC, {}.{:02} MHz", rate / 62_500, rate % 62_500 / 625),
+        crate::apic::Clock::Dead => kprintln!("none" | "brak"),
     }
 
-    label("Keys");
+    label(tr!("Keys" | "Klawiatura"));
     kprintln!("{}", keyboard::layout().name());
 
-    label("Uptime");
+    label(tr!("Uptime" | "Czas pracy"));
     let up = timer::uptime_secs();
     kprintln!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60);
 }
@@ -318,31 +320,31 @@ fn screen(args: &str) {
         let _ = console::describe(&mut video);
         kprintln!("{}", video.as_str());
         if bochs::present() {
-            kprintln!("\"screen <width>x<height>\" chooses another size, \"screen auto\" the usual one.");
+            kprintln!("\"screen <width>x<height>\" chooses another size, \"screen auto\" the usual one." | "\"screen <szerokość>x<wysokość>\" wybiera inny rozmiar, \"screen auto\" zwykły.");
         } else {
-            kprintln!("The size is chosen by the computer's firmware at start-up.");
+            kprintln!("The size is chosen by the computer's firmware at start-up." | "Rozmiar wybiera oprogramowanie komputera przy starcie.");
         }
         return;
     }
     if !bochs::present() {
-        kprintln!("This display has a fixed size.");
+        kprintln!("This display has a fixed size." | "Ten ekran ma stały rozmiar.");
         return;
     }
     if args == "auto" {
         let _ = fs::remove(bochs::SETTING);
-        kprintln!("The usual size will be used from the next start (\"reboot\").");
+        kprintln!("The usual size will be used from the next start (\"reboot\")." | "Zwykły rozmiar wróci przy następnym starcie (\"reboot\").");
     } else if bochs::parse(args).is_some_and(|(w, h)| bochs::fits(w, h)) {
         match fs::write(bochs::SETTING, args.as_bytes()) {
-            Ok(()) => kprintln!("{} will be used from the next start (\"reboot\").", args),
+            Ok(()) => kprintln!("{} will be used from the next start (\"reboot\")." | "{} zacznie działać przy następnym starcie (\"reboot\").", args),
             Err(error) => kprintln!("{}", error.text()),
         }
     } else {
-        kprintln!("Not possible. Examples: 1280x800, 1600x900, 1920x1080, 2560x1440.");
+        kprintln!("Not possible. Examples: 1280x800, 1600x900, 1920x1080, 2560x1440." | "Nie da się. Przykłady: 1280x800, 1600x900, 1920x1080, 2560x1440.");
     }
 }
 
 fn memory_report() {
-    kprintln!("BIOS memory map (E820):");
+    kprintln!("BIOS memory map (E820):" | "Mapa pamięci z BIOS-u (E820):");
     for entry in memory::map() {
         let (base, length) = (entry.base, entry.length);
         kprint!("  {:#012x} - {:#012x}  ", base, base + length - 1);
@@ -361,7 +363,7 @@ fn memory_report() {
     let mem = memory::stats();
     kprintln!();
     kprintln!(
-        "4 KB frames: {} free of {} ({} MB free)",
+        "4 KB frames: {} free of {} ({} MB free)" | "Ramki 4 KB: wolne {} z {} (wolne {} MB)",
         mem.free_frames,
         mem.total_frames,
         mem.free_frames / 256
@@ -369,7 +371,7 @@ fn memory_report() {
 
     let h = heap::stats();
     kprintln!(
-        "Kernel heap: {} B used of {} KB, peak {} B, {} allocations, {} free blocks",
+        "Kernel heap: {} B used of {} KB, peak {} B, {} allocations, {} free blocks" | "Sterta jądra: zajęte {} B z {} KB, najwięcej {} B, przydziały: {}, wolne bloki: {}",
         h.used,
         heap::HEAP_SIZE / 1024,
         h.peak,
@@ -381,12 +383,12 @@ fn memory_report() {
 fn time() {
     let (h, m, s) = status::clock();
     if let Some(boot) = status::boot_time() {
-        label("Date");
-        kprintln!("{:04}-{:02}-{:02} (at boot)", boot.year, boot.month, boot.day);
+        label(tr!("Date" | "Data"));
+        kprintln!("{:04}-{:02}-{:02} (at boot)" | "{:04}-{:02}-{:02} (w chwili startu)", boot.year, boot.month, boot.day);
     }
-    label("Time");
-    kprintln!("{:02}:{:02}:{:02} (hardware clock)", h, m, s);
-    label("Uptime");
+    label(tr!("Time" | "Godzina"));
+    kprintln!("{:02}:{:02}:{:02} (hardware clock)" | "{:02}:{:02}:{:02} (zegar sprzętowy)", h, m, s);
+    label(tr!("Uptime" | "Czas pracy"));
     let ms = timer::uptime_ms();
     kprintln!("{}:{:02}:{:02}.{:02}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000 / 10);
 }
@@ -404,8 +406,8 @@ fn base(args: &str) {
     let (radix, number) = match (radix, number) {
         (Some(r), Some(n)) if (2..=36).contains(&r) => (r as u64, n),
         _ => {
-            kprintln!("Usage: base <2-36> <number>     e.g. base 14 255");
-            kprintln!("Give the number in decimal, or in hexadecimal with a 0x prefix.");
+            kprintln!("Usage: base <2-36> <number>     e.g. base 14 255" | "Użycie: base <2-36> <liczba>     np. base 14 255");
+            kprintln!("Give the number in decimal, or in hexadecimal with a 0x prefix." | "Liczbę podaj dziesiętnie albo szesnastkowo z przedrostkiem 0x.");
             return;
         }
     };
@@ -423,18 +425,18 @@ fn base(args: &str) {
         }
     }
     let digits = core::str::from_utf8(&buffer[at..]).unwrap_or("?");
-    kprint!("{} (decimal) = ", number);
+    kprint!("{} (decimal) = " | "{} (dziesiętnie) = ", number);
     kcolor!(AMBER, "{}", digits);
-    kprintln!(" (base {})", radix);
+    kprintln!(" (base {})" | " (podstawa {})", radix);
 }
 
 fn glyphs() {
-    kprintln!("From the video ROM:  ä ö ü ß é è ê à ç ñ å æ ô û ï á í ó ú ¿ ¡ £ ½ ° ± µ");
-    kprintln!("Built by the kernel: ą ć ę ł ń ś ź ż č ě ň ř š ž ý");
+    kprintln!("From the video ROM:  ä ö ü ß é è ê à ç ñ å æ ô û ï á í ó ú ¿ ¡ £ ½ ° ± µ" | "Z pamięci karty:     ä ö ü ß é è ê à ç ñ å æ ô û ï á í ó ú ¿ ¡ £ ½ ° ± µ");
+    kprintln!("Built by the kernel: ą ć ę ł ń ś ź ż č ě ň ř š ž ý" | "Złożone przez jądro: ą ć ę ł ń ś ź ż č ě ň ř š ž ý");
     kprintln!("                     Ą Ć Ę Ł Ń Ó Ś Ź Ż Č Š Ž Á Í Ú");
-    kprintln!("Box drawing:         ┌────┐ │ └────┘ ═══ █▓▒░ ▀▄ • ← → ↑ ↓");
+    kprintln!("Box drawing:         ┌────┐ │ └────┘ ═══ █▓▒░ ▀▄ • ← → ↑ ↓" | "Ramki:               ┌────┐ │ └────┘ ═══ █▓▒░ ▀▄ • ← → ↑ ↓");
     kprintln!();
-    kprintln!("Font table ({} glyphs):", font::COUNT);
+    kprintln!("Font table ({} glyphs):" | "Tablica czcionki (znaków: {}):", font::COUNT);
     for row in 0..font::COUNT.div_ceil(32) {
         kprint!("  ");
         for col in 0..32 {
@@ -448,16 +450,16 @@ fn glyphs() {
 }
 
 fn colors() {
-    const NAMES: &[(u8, &str)] = &[
-        (FG, "text"),
-        (DIM, "dim"),
-        (AMBER, "amber"),
-        (GREEN, "green"),
-        (RED, "red"),
-        (CYAN, "cyan"),
-        (WHITE, "white"),
+    let names: &[(u8, &str)] = &[
+        (FG, tr!("text" | "tekst")),
+        (DIM, tr!("dim" | "przygaszony")),
+        (AMBER, tr!("amber" | "bursztynowy")),
+        (GREEN, tr!("green" | "zielony")),
+        (RED, tr!("red" | "czerwony")),
+        (CYAN, tr!("cyan" | "błękitny")),
+        (WHITE, tr!("white" | "biały")),
     ];
-    for (color, name) in NAMES {
+    for (color, name) in names {
         kprint!("  ");
         kcolor!(*color, "████████  {}\n", name);
     }
@@ -465,9 +467,9 @@ fn colors() {
 
 fn keys(args: &str) {
     if args.is_empty() {
-        kprint!("Right-Alt letter layer: ");
+        kprint!("Right-Alt letter layer: " | "Litery pod klawiszem Alt: ");
         kcolor!(AMBER, "{}", keyboard::layout().name());
-        kprint!("  (available:");
+        kprint!("  (available:" | "  (do wyboru:");
         for layout in Layout::ALL {
             kprint!(" {}", layout.name());
         }
@@ -480,12 +482,28 @@ fn keys(args: &str) {
             // Remembered across restarts when there is a disk.
             let saved = fs::write("/etc/keys", layout.name().as_bytes()).is_ok();
             kprintln!(
-                "Right-Alt letter layer set to {}{}.",
+                "Right-Alt letter layer set to {}{}." | "Litery pod klawiszem Alt: {}{}.",
                 layout.name(),
-                if saved { " and saved" } else { "" }
+                if saved { tr!(" and saved" | ", zapamiętane") } else { "" }
             );
         }
-        None => kprintln!("Unknown layout. Usage: keys [us|de|pl]"),
+        None => kprintln!("Unknown layout. Usage: keys [us|de|pl]" | "Nieznany układ. Użycie: keys [us|de|pl]"),
+    }
+}
+
+fn language(args: &str) {
+    match args {
+        "" => {
+            kprintln!("The interface is in English. \"language pl\" changes it to Polish." | "Interfejs jest po polsku. Na angielski zmienia go \"language en\".");
+        }
+        "en" | "pl" => {
+            if lang::choose(args == "pl") {
+                kprintln!("The interface is in English now." | "Interfejs jest teraz po polsku.");
+            } else {
+                kprintln!("The interface is in English until the next start; the choice could not be saved." | "Interfejs jest po polsku do następnego startu; wyboru nie udało się zapisać.");
+            }
+        }
+        _ => kprintln!("Usage: language [en|pl]" | "Użycie: language [en|pl]"),
     }
 }
 
@@ -493,7 +511,7 @@ fn keys(args: &str) {
 
 fn report(path: &str, result: Result<(), fs::Error>) {
     if let Err(error) = result {
-        kcolor!(RED, "{}: ", if path.is_empty() { "(no path)" } else { path });
+        kcolor!(RED, "{}: ", if path.is_empty() { tr!("(no path)" | "(brak ścieżki)") } else { path });
         kprintln!("{}", error.text());
     }
 }
@@ -512,7 +530,7 @@ fn list_files(path: &str) {
                 }
             }
             if entries.is_empty() {
-                kcolor!(DIM, "  (empty)\n");
+                kcolor!(DIM, "  (empty)\n" | "  (pusto)\n");
             }
         }
         Err(error) => report(path, Err(error)),
@@ -539,7 +557,7 @@ fn show_file(path: &str) {
 fn write_file(args: &str) {
     let (path, text) = args.split_once(' ').unwrap_or((args, ""));
     if path.is_empty() {
-        kprintln!("Usage: write <file> <text>");
+        kprintln!("Usage: write <file> <text>" | "Użycie: write <plik> <tekst>");
         return;
     }
     let mut data = String::from(text);
@@ -550,7 +568,7 @@ fn write_file(args: &str) {
 fn append_file(args: &str) {
     let (path, text) = args.split_once(' ').unwrap_or((args, ""));
     if path.is_empty() {
-        kprintln!("Usage: append <file> <text>");
+        kprintln!("Usage: append <file> <text>" | "Użycie: append <plik> <tekst>");
         return;
     }
     let mut data = String::from(text);
@@ -589,7 +607,7 @@ fn print_size(bytes: u64) {
 
 fn copy_file(args: &str) {
     let Some((from, to)) = args.split_once(' ').map(|(a, b)| (a, b.trim())).filter(|(_, b)| !b.is_empty()) else {
-        kprintln!("Usage: cp <from> <to>");
+        kprintln!("Usage: cp <from> <to>" | "Użycie: cp <skąd> <dokąd>");
         return;
     };
     if let Err(error) = fs::size(from) {
@@ -599,7 +617,7 @@ fn copy_file(args: &str) {
     let result = fs::write(to, &[]).and_then(|()| for_each_chunk(from, |offset, data| fs::write_at(to, offset, data)));
     match result {
         Ok(bytes) => {
-            kprint!("Copied ");
+            kprint!("Copied " | "Skopiowano ");
             print_size(bytes);
             kprintln!(".");
         }
@@ -620,7 +638,7 @@ fn checksum(path: &str) {
     }) {
         Ok(bytes) => {
             let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
-            kprintln!("{:08x}  {} bytes  ({} KB/s)", crc, bytes, bytes * 1000 / 1024 / ms);
+            kprintln!("{:08x}  {} bytes  ({} KB/s)" | "{:08x}  bajtów: {}  ({} KB/s)", crc, bytes, bytes * 1000 / 1024 / ms);
         }
         Err(error) => report(path, Err(error)),
     }
@@ -631,7 +649,7 @@ fn checksum(path: &str) {
 fn make_file(args: &str) {
     let parsed = args.split_once(' ').and_then(|(path, mb)| Some((path, mb.trim().parse::<u64>().ok()?)));
     let Some((path, megabytes)) = parsed.filter(|&(_, mb)| mb > 0) else {
-        kprintln!("Usage: mkfile <file> <megabytes>");
+        kprintln!("Usage: mkfile <file> <megabytes>" | "Użycie: mkfile <plik> <megabajty>");
         return;
     };
     let total = megabytes * 1024 * 1024;
@@ -651,7 +669,7 @@ fn make_file(args: &str) {
     match result {
         Ok(()) => {
             let ms = timer::uptime_ms().wrapping_sub(started).max(1) as u64;
-            kprintln!("Wrote {} MB ({} KB/s).", megabytes, total * 1000 / 1024 / ms);
+            kprintln!("Wrote {} MB ({} KB/s)." | "Zapisano {} MB ({} KB/s).", megabytes, total * 1000 / 1024 / ms);
         }
         Err(error) => {
             // Do not leave half a file behind.
@@ -664,41 +682,41 @@ fn make_file(args: &str) {
 fn disk(args: &str) {
     if args == "grow" {
         match fs::grow() {
-            Ok(0) => kprintln!("The file system already fills the drive."),
-            Ok(added) => kprintln!("File system grown by {} MB.", added / 1024),
+            Ok(0) => kprintln!("The file system already fills the drive." | "System plików zajmuje już cały dysk."),
+            Ok(added) => kprintln!("File system grown by {} MB." | "System plików powiększony o {} MB.", added / 1024),
             Err(error) => kprintln!("{}", error.text()),
         }
         return;
     }
     match fs::usage() {
         Ok(usage) => {
-            label("File system");
-            kprintln!("KFS, {} MB in 4 KB blocks", usage.total_kb / 1024);
-            label("Kept");
+            label(tr!("File system" | "System plików"));
+            kprintln!("KFS, {} MB in 4 KB blocks" | "KFS, {} MB w blokach po 4 KB", usage.total_kb / 1024);
+            label(tr!("Kept" | "Miejsce"));
             if fs::in_memory() {
                 kcolor!(AMBER, "{}\n", fs::place());
             } else {
                 kprintln!("{}", fs::place());
             }
-            label("Free");
+            label(tr!("Free" | "Wolne"));
             kprintln!("{} MB ({} KB)", usage.free_kb / 1024, usage.free_kb);
             if usage.capacity_kb > usage.total_kb {
-                label("Drive");
+                label(tr!("Drive" | "Dysk"));
                 kprintln!(
-                    "{} MB more available; \"disk grow\" adds it",
+                    "{} MB more available; \"disk grow\" adds it" | "jest jeszcze {} MB; \"disk grow\" je dołączy",
                     (usage.capacity_kb - usage.total_kb) / 1024
                 );
             }
             if usage.snapshots != 0 {
-                label("Snapshots");
-                kprintln!("{} (\"snapshot list\" shows them)", usage.snapshots);
+                label(tr!("Snapshots" | "Migawki"));
+                kprintln!("{} (\"snapshot list\" shows them)" | "{} (listę pokazuje \"snapshot list\")", usage.snapshots);
             }
             if usage.frozen {
-                label("State");
-                kcolor!(AMBER, "frozen: changes are not kept after a restart\n");
+                label(tr!("State" | "Stan"));
+                kcolor!(AMBER, "frozen: changes are not kept after a restart\n" | "zamrożony: zmiany znikną po restarcie\n");
             }
-            label("Generation");
-            kprintln!("{} (changes committed since the disk was made)", usage.generation - 1);
+            label(tr!("Generation" | "Pokolenie"));
+            kprintln!("{} (changes committed since the disk was made)" | "{} (tyle zmian zapisano od utworzenia dysku)", usage.generation - 1);
         }
         Err(error) => kprintln!("{}", error.text()),
     }
@@ -707,15 +725,15 @@ fn disk(args: &str) {
 // --- programs and threads ----------------------------------------------------
 
 fn list_programs() {
-    kprintln!("Built into the kernel (all run in ring 3):");
+    kprintln!("Built into the kernel (all run in ring 3):" | "Wbudowane w jądro (wszystkie działają w pierścieniu 3):");
     for program in programs::PROGRAMS {
         kprint!("  ");
         kcolor!(AMBER, "{:<10}", program.name);
         kprint!("{:>6} B  ", program.image.len());
-        kprintln!("{}", program.about);
+        kprintln!("{}", if lang::polish() { program.about_pl } else { program.about });
     }
     if let Ok(entries) = fs::list("/bin") {
-        kprintln!("On disk in /bin (these take precedence):");
+        kprintln!("On disk in /bin (these take precedence):" | "Na dysku w /bin (te mają pierwszeństwo):");
         kprint!(" ");
         for entry in entries {
             if let Some(name) = entry.name.strip_suffix(".kxp") {
@@ -731,11 +749,12 @@ fn list_programs() {
 fn run_program(args: &str, background: bool, complain: bool) -> bool {
     let (name, param) = args.split_once(' ').unwrap_or((args, ""));
     match process::launch(name, param.trim()) {
-        Ok(id) if background => kprintln!("Started {} as thread {}.", name, id),
+        Ok(id) if background => kprintln!("Started {} as thread {}." | "Uruchomiono {} jako wątek {}.", name, id),
         Ok(id) => wait_foreground(id),
-        Err("no such program") if !complain => return false,
+        Err(process::NO_SUCH_PROGRAM) if !complain => return false,
         Err(reason) => {
-            kcolor!(RED, "Cannot start {}: ", if name.is_empty() { "(nothing)" } else { name });
+            let reason = if reason == process::NO_SUCH_PROGRAM { tr!("no such program" | "nie ma takiego programu") } else { reason };
+            kcolor!(RED, "Cannot start {}: " | "Nie można uruchomić {}: ", if name.is_empty() { tr!("(nothing)" | "(niczego)") } else { name });
             kprintln!("{}", reason);
         }
     }
@@ -759,20 +778,20 @@ fn wait_foreground(id: u32) {
         }
         if sched::kill(id).is_ok() {
             kcolor!(DIM, "[kernel] ");
-            kprintln!("thread {} stopped by Ctrl+C", id);
+            kprintln!("thread {} stopped by Ctrl+C" | "wątek {} zatrzymany przez Ctrl+C", id);
         }
     }
 }
 
 fn threads() {
-    kcolor!(CYAN, "  {:>3}  {:<12} {:<7} {:<9} {:>9}\n", "ID", "NAME", "RING", "STATE", "CPU TIME");
+    kcolor!(CYAN, "  {:>3}  {:<12} {:<7} {:<9} {:>9}\n", "ID", tr!("NAME" | "NAZWA"), tr!("RING" | "TRYB"), tr!("STATE" | "STAN"), tr!("CPU TIME" | "CZAS CPU"));
     sched::list(|t| {
         let ms = t.cpu_ticks * (1000 / timer::HZ);
         kprintln!(
             "  {:>3}  {:<12} {:<7} {:<9} {:>5}.{:02} s",
             t.id,
             t.name.as_str(),
-            if t.user { "user" } else { "kernel" },
+            if t.user { tr!("user" | "użytk.") } else { tr!("kernel" | "jądro") },
             t.state.name(),
             ms / 1000,
             ms % 1000 / 10
@@ -782,12 +801,12 @@ fn threads() {
 
 fn kill(args: &str) {
     let Ok(id) = args.parse::<u32>() else {
-        kprintln!("Usage: kill <thread id>     (see \"threads\")");
+        kprintln!("Usage: kill <thread id>     (see \"threads\")" | "Użycie: kill <numer wątku>     (patrz \"threads\")");
         return;
     };
     match sched::kill(id) {
-        Ok(()) => kprintln!("Thread {} stopped.", id),
-        Err(reason) => kprintln!("Cannot stop thread {}: {}.", id, reason),
+        Ok(()) => kprintln!("Thread {} stopped." | "Wątek {} zatrzymany.", id),
+        Err(reason) => kprintln!("Cannot stop thread {}: {}." | "Nie można zatrzymać wątku {}: {}.", id, reason),
     }
 }
 
@@ -995,24 +1014,24 @@ fn self_test() {
         check("desktop: window memory returned", memory::stats().free_frames == free_before);
     }
 
-    kprintln!("Result: {}/{}", passed, total);
+    kprintln!("Result: {}/{}" | "Wynik: {}/{}", passed, total);
 }
 
 /// Wash cycle. No water involved.
 fn frania() {
     const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
-    const STAGES: &[(&str, u32, u32)] =
-        &[("Prewash", 10, 90), ("Main wash", 14, 70), ("Rinse", 10, 70), ("Spin", 28, 25)];
-    for (name, turns, delay) in STAGES {
+    let stages: &[(&str, u32, u32)] =
+        &[(tr!("Prewash" | "Pranie wst."), 10, 90), (tr!("Main wash" | "Pranie"), 14, 70), (tr!("Rinse" | "Płukanie"), 10, 70), (tr!("Spin" | "Wirowanie"), 28, 25)];
+    for (name, turns, delay) in stages {
         kprint!("  {:<12}", name);
         for i in 0..*turns {
             kcolor!(AMBER, "{}", SPINNER[(i % 4) as usize]);
             timer::sleep_ms(*delay);
             kprint!("\x08");
         }
-        kcolor!(GREEN, "done\n");
+        kcolor!(GREEN, "done\n" | "gotowe\n");
     }
-    kprintln!("  Finished. The floor is dry.");
+    kprintln!("  Finished. The floor is dry." | "  Koniec. Podłoga sucha.");
 }
 
 #[inline(never)]
@@ -1038,7 +1057,7 @@ fn panic_command(args: &str) {
 }
 
 fn reboot() -> ! {
-    kprintln!("Rebooting...");
+    kprintln!("Rebooting..." | "Ponowne uruchamianie...");
     timer::sleep_ms(200);
     power::reboot()
 }

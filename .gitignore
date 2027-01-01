@@ -11,9 +11,9 @@ __pycache__/
 /archiwum/
 /obrazy/
 /images/*
-!/images/kairos-0.12-frania.img
-!/images/kairos-0.12-frania-text.img
-!/images/kairos-0.12-frania-uefi.img
+!/images/kairos-0.13-frania.img
+!/images/kairos-0.13-frania-text.img
+!/images/kairos-0.13-frania-uefi.img
 *.wav
 
 # Output of list-hardware.bat: a list of this computer's devices

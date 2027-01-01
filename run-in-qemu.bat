@@ -13,7 +13,7 @@ rem because of "audiodev", remove the part from -audiodev to audiodev=snd from
 rem the last command.
 rem The serial port (only from this computer) serves paste-into-kairos.bat.
 setlocal
-set NEW=%~dp0images\kairos-0.12-frania.img
+set NEW=%~dp0images\kairos-0.13-frania.img
 set DISK=%~dp0images\my-kairos.img
 set QEMU=qemu-system-i386.exe
 where %QEMU% >nul 2>nul

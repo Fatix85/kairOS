@@ -36,9 +36,9 @@ pub fn refresh() {
     let _ = write!(left, "KairOS {} \"{}\"", VERSION, CODENAME);
     let (h, m, s) = clock();
     let mut right = FmtBuf::<64>::new();
-    let _ = write!(
+    let _ = twrite!(
         right,
-        "up {}:{:02}:{:02} | {:02}:{:02}:{:02}",
+        "up {}:{:02}:{:02} | {:02}:{:02}:{:02}" | "praca {}:{:02}:{:02} | {:02}:{:02}:{:02}",
         up / 3600,
         up / 60 % 60,
         up % 60,

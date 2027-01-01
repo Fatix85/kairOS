@@ -34,6 +34,8 @@ pub const EVENT_WHEEL: u32 = 5;
 /// The window has another size now, a x b; the program should ask for a
 /// surface to match (only sent to programs that said they can).
 pub const EVENT_RESIZE: u32 = 6;
+/// Everything should be drawn again (the language has changed).
+pub const EVENT_REDRAW: u32 = 7;
 
 #[derive(Clone, Copy, Default)]
 pub struct Event {

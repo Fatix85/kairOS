@@ -50,14 +50,14 @@ pub fn read_secret(prompt: &str) -> Option<String> {
 
 /// Ask for a new passphrase twice.
 fn new_passphrase() -> Option<String> {
-    let first = read_secret("Passphrase: ")?;
+    let first = read_secret(tr!("Passphrase: " | "Hasło: "))?;
     if first.chars().count() < 8 {
-        kprintln!("A passphrase needs at least 8 characters.");
+        kprintln!("A passphrase needs at least 8 characters." | "Hasło musi mieć co najmniej 8 znaków.");
         return None;
     }
-    let second = read_secret("Once more:  ")?;
+    let second = read_secret(tr!("Once more:  " | "Jeszcze raz: "))?;
     if !equal(first.as_bytes(), second.as_bytes()) {
-        kprintln!("The two do not match.");
+        kprintln!("The two do not match." | "Hasła się różnią.");
         return None;
     }
     Some(first)
@@ -83,9 +83,9 @@ pub fn snapshot(args: &str) {
     let number = |word: Option<&str>| word.and_then(|w| w.parse::<u32>().ok());
     match first {
         Some("list") => match fs::snapshots() {
-            Ok(list) if list.is_empty() => kprintln!("No snapshots. \"snapshot\" takes one."),
+            Ok(list) if list.is_empty() => kprintln!("No snapshots. \"snapshot\" takes one." | "Nie ma migawek. Tworzy je \"snapshot\"."),
             Ok(list) => {
-                kprintln!("  number  taken             name      look inside");
+                kprintln!("  number  taken             name      look inside" | "  numer   zrobiona          nazwa     podgląd");
                 for s in list {
                     kprintln!("  {:>6}  {}  {:<8}  /{}/{}", s.id, stamp(s.time), s.label, fs::SNAPSHOT_DIR, s.id);
                 }
@@ -94,10 +94,10 @@ pub fn snapshot(args: &str) {
         },
         Some("drop") => match number(words.next()) {
             Some(id) => match fs::snapshot_drop(id) {
-                Ok(()) => kprintln!("Snapshot {} dropped.", id),
+                Ok(()) => kprintln!("Snapshot {} dropped." | "Migawka {} usunięta.", id),
                 Err(error) => fail("snapshot", error.text()),
             },
-            None => kprintln!("Usage: snapshot drop <number>"),
+            None => kprintln!("Usage: snapshot drop <number>" | "Użycie: snapshot drop <numer>"),
         },
         Some("restore") => match number(words.next()) {
             Some(id) => {
@@ -105,10 +105,10 @@ pub fn snapshot(args: &str) {
                 let saved = fs::snapshot_create("before", trust::now());
                 match fs::snapshot_restore(id) {
                     Ok(()) => {
-                        kprintln!("The disk is back at snapshot {}.", id);
+                        kprintln!("The disk is back at snapshot {}." | "Dysk wrócił do migawki {}.", id);
                         match saved {
-                            Ok(before) => kprintln!("What it held a moment ago is kept as snapshot {}.", before),
-                            Err(error) => kcolor!(AMBER, "The previous state could not be kept: {}.\n", error.text()),
+                            Ok(before) => kprintln!("What it held a moment ago is kept as snapshot {}." | "To, co było na nim przed chwilą, jest w migawce {}.", before),
+                            Err(error) => kcolor!(AMBER, "The previous state could not be kept: {}.\n" | "Poprzedniego stanu nie udało się zachować: {}.\n", error.text()),
                         }
                     }
                     Err(error) => {
@@ -119,10 +119,10 @@ pub fn snapshot(args: &str) {
                     }
                 }
             }
-            None => kprintln!("Usage: snapshot restore <number>"),
+            None => kprintln!("Usage: snapshot restore <number>" | "Użycie: snapshot restore <numer>"),
         },
         label => match fs::snapshot_create(label.unwrap_or(""), trust::now()) {
-            Ok(id) => kprintln!("Snapshot {} taken. Its files are under /{}/{}.", id, fs::SNAPSHOT_DIR, id),
+            Ok(id) => kprintln!("Snapshot {} taken. Its files are under /{}/{}." | "Migawka {} gotowa. Jej pliki są w /{}/{}.", id, fs::SNAPSHOT_DIR, id),
             Err(error) => fail("snapshot", error.text()),
         },
     }
@@ -131,8 +131,8 @@ pub fn snapshot(args: &str) {
 pub fn freeze() {
     match fs::freeze() {
         Ok(()) => {
-            kprintln!("The disk is frozen: nothing written from now on survives a restart.");
-            kprintln!("\"thaw\" ends the freeze and keeps the changes; a restart discards them.");
+            kprintln!("The disk is frozen: nothing written from now on survives a restart." | "Dysk zamrożony: nic, co zostanie teraz zapisane, nie przetrwa restartu.");
+            kprintln!("\"thaw\" ends the freeze and keeps the changes; a restart discards them." | "\"thaw\" kończy zamrożenie i zachowuje zmiany; restart je odrzuca.");
         }
         Err(error) => fail("freeze", error.text()),
     }
@@ -140,7 +140,7 @@ pub fn freeze() {
 
 pub fn thaw() {
     match fs::thaw() {
-        Ok(()) => kprintln!("The disk is thawed. Changes made while frozen are kept."),
+        Ok(()) => kprintln!("The disk is thawed. Changes made while frozen are kept." | "Dysk odmrożony. Zmiany z czasu zamrożenia zostają."),
         Err(error) => fail("thaw", error.text()),
     }
 }
@@ -150,11 +150,11 @@ pub fn scrub() {
     match fs::scrub() {
         Ok(report) => {
             let ms = timer::uptime_ms().wrapping_sub(started);
-            kprintln!("Checked {} files, {} blocks ({} KB) in {}.{} s.", report.files, report.blocks, report.blocks * 4, ms / 1000, ms % 1000 / 100);
+            kprintln!("Checked {} files, {} blocks ({} KB) in {}.{} s." | "Sprawdzono: pliki {}, bloki {} ({} KB), czas {}.{} s.", report.files, report.blocks, report.blocks * 4, ms / 1000, ms % 1000 / 100);
             if report.damaged.is_empty() {
-                kcolor!(GREEN, "Every block matches its checksum.\n");
+                kcolor!(GREEN, "Every block matches its checksum.\n" | "Każdy blok zgadza się ze swoją sumą kontrolną.\n");
             } else {
-                kcolor!(RED, "{} damaged:\n", report.damaged.len());
+                kcolor!(RED, "{} damaged:\n" | "Uszkodzone: {}\n", report.damaged.len());
                 for path in report.damaged {
                     kprintln!("  {}", path);
                 }
@@ -191,11 +191,11 @@ fn hex(bytes: &[u8]) -> String {
 
 pub fn hash(args: &str) {
     if args.is_empty() {
-        kprintln!("Usage: hash <file>");
+        kprintln!("Usage: hash <file>" | "Użycie: hash <plik>");
         return;
     }
     match file_hash(args) {
-        Ok((digest, size)) => kprintln!("{}  {} ({} bytes, SHA-256)", hex(&digest), args, size),
+        Ok((digest, size)) => kprintln!("{}  {} ({} bytes, SHA-256)" | "{}  {} (bajtów: {}, SHA-256)", hex(&digest), args, size),
         Err(error) => fail(args, error.text()),
     }
 }
@@ -235,7 +235,7 @@ pub fn dupes(args: &str) {
         if same > 1 {
             groups += 1;
             wasted += hashed[index].1 * (same as u64 - 1);
-            kcolor!(CYAN, "{} bytes, {} copies:\n", hashed[index].1, same);
+            kcolor!(CYAN, "{} bytes, {} copies:\n" | "bajtów: {}, kopii: {}\n", hashed[index].1, same);
             for copy in &hashed[index..index + same] {
                 kprintln!("  {}", copy.2);
             }
@@ -243,8 +243,8 @@ pub fn dupes(args: &str) {
         index += same;
     }
     match groups {
-        0 => kprintln!("No duplicate files under {}.", root),
-        _ => kprintln!("{} sets of duplicates; removing the extra copies would free {} KB.", groups, wasted / 1024),
+        0 => kprintln!("No duplicate files under {}." | "Brak powtórzonych plików w {}.", root),
+        _ => kprintln!("{} sets of duplicates; removing the extra copies would free {} KB." | "Grup powtórzeń: {}; usunięcie zbędnych kopii zwolni {} KB.", groups, wasted / 1024),
     }
 }
 
@@ -255,7 +255,7 @@ const SUFFIX: &str = ".sealed";
 fn seal_stream(passphrase: &str, source: &str, target: &str) -> Result<(), &'static str> {
     let size = fs::size(source).map_err(fs::Error::text)?;
     if fs::size(target).is_ok() {
-        return Err("the sealed file already exists");
+        return Err(tr!("the sealed file already exists" | "zaszyfrowany plik już istnieje"));
     }
     let sealer = Sealer::new(passphrase.as_bytes());
     let io = |result: Result<(), fs::Error>| result.map_err(fs::Error::text);
@@ -280,11 +280,11 @@ fn seal_stream(passphrase: &str, source: &str, target: &str) -> Result<(), &'sta
 fn unseal_stream(passphrase: &str, source: &str, target: &str) -> Result<(), &'static str> {
     let size = fs::size(source).map_err(fs::Error::text)?;
     if fs::size(target).is_ok() {
-        return Err("a file with the original name already exists");
+        return Err(tr!("a file with the original name already exists" | "plik o pierwotnej nazwie już istnieje"));
     }
     let mut header = [0u8; seal::HEADER];
     let got = fs::read_at(source, 0, &mut header).map_err(fs::Error::text)?;
-    let sealer = Sealer::open(passphrase.as_bytes(), &header[..got]).ok_or("not a sealed file")?;
+    let sealer = Sealer::open(passphrase.as_bytes(), &header[..got]).ok_or(tr!("not a sealed file" | "to nie jest zaszyfrowany plik"))?;
     let io = |result: Result<(), fs::Error>| result.map_err(fs::Error::text);
     let mut buffer = vec![0u8; seal::PIECE + seal::TAG];
     let (mut offset, mut out, mut index) = (seal::HEADER as u64, 0u64, 0u64);
@@ -292,13 +292,13 @@ fn unseal_stream(passphrase: &str, source: &str, target: &str) -> Result<(), &'s
     loop {
         let count = fs::read_at(source, offset, &mut buffer).map_err(fs::Error::text)?;
         if count < seal::TAG {
-            break Err("the sealed file is cut short");
+            break Err(tr!("the sealed file is cut short" | "zaszyfrowany plik jest ucięty"));
         }
         offset += count as u64;
         let last = offset >= size;
         let (data, tag) = buffer[..count].split_at_mut(count - seal::TAG);
         if !sealer.unseal(index, last, data, tag) {
-            break Err(if index == 0 { "wrong passphrase, or the file was changed" } else { "the sealed file was changed or damaged" });
+            break Err(if index == 0 { tr!("wrong passphrase, or the file was changed" | "złe hasło albo plik został zmieniony") } else { tr!("the sealed file was changed or damaged" | "zaszyfrowany plik został zmieniony albo uszkodzony") });
         }
         // The first piece proved the passphrase; only now create the file.
         if !started {
@@ -321,15 +321,15 @@ fn unseal_stream(passphrase: &str, source: &str, target: &str) -> Result<(), &'s
 
 pub fn seal_file(args: &str) {
     if args.is_empty() {
-        kprintln!("Usage: seal <file>   (makes <file>.sealed, readable only with the passphrase)");
+        kprintln!("Usage: seal <file>   (makes <file>.sealed, readable only with the passphrase)" | "Użycie: seal <plik>   (tworzy <plik>.sealed, czytelny tylko z hasłem)");
         return;
     }
     let Some(passphrase) = new_passphrase() else { return };
     let target = format!("{}{}", args, SUFFIX);
     match seal_stream(&passphrase, args, &target) {
         Ok(()) => {
-            kprintln!("Sealed as {}.", target);
-            kcolor!(DIM, "The original is untouched; remove it yourself once you have checked the sealed copy.\n");
+            kprintln!("Sealed as {}." | "Zaszyfrowano jako {}.", target);
+            kcolor!(DIM, "The original is untouched; remove it yourself once you have checked the sealed copy.\n" | "Oryginał został na miejscu; usuń go po sprawdzeniu zaszyfrowanej kopii.\n");
         }
         Err(reason) => {
             let _ = fs::remove(&target);
@@ -340,12 +340,12 @@ pub fn seal_file(args: &str) {
 
 pub fn unseal_file(args: &str) {
     let Some(target) = args.strip_suffix(SUFFIX).filter(|t| !t.is_empty()) else {
-        kprintln!("Usage: unseal <file>.sealed");
+        kprintln!("Usage: unseal <file>.sealed" | "Użycie: unseal <plik>.sealed");
         return;
     };
-    let Some(passphrase) = read_secret("Passphrase: ") else { return };
+    let Some(passphrase) = read_secret(tr!("Passphrase: " | "Hasło: ")) else { return };
     match unseal_stream(&passphrase, args, target) {
-        Ok(()) => kprintln!("Opened as {}.", target),
+        Ok(()) => kprintln!("Opened as {}." | "Odszyfrowano jako {}.", target),
         Err(reason) => fail(args, reason),
     }
 }
@@ -357,20 +357,20 @@ const VAULT: &str = "/etc/vault.sealed";
 /// The vault is one sealed piece: lines of "name<TAB>secret".
 fn vault_load(passphrase: &str) -> Result<String, &'static str> {
     let data = fs::read(VAULT).map_err(fs::Error::text)?;
-    let sealer = Sealer::open(passphrase.as_bytes(), &data).ok_or("the vault file is not a vault")?;
+    let sealer = Sealer::open(passphrase.as_bytes(), &data).ok_or(tr!("the vault file is not a vault" | "plik sejfu nie jest sejfem"))?;
     if data.len() < seal::HEADER + seal::TAG {
-        return Err("the vault file is cut short");
+        return Err(tr!("the vault file is cut short" | "plik sejfu jest ucięty"));
     }
     let mut body = data[seal::HEADER..data.len() - seal::TAG].to_vec();
     if !sealer.unseal(0, true, &mut body, &data[data.len() - seal::TAG..]) {
-        return Err("wrong passphrase, or the vault was changed");
+        return Err(tr!("wrong passphrase, or the vault was changed" | "złe hasło albo sejf został zmieniony"));
     }
-    String::from_utf8(body).map_err(|_| "the vault holds something unreadable")
+    String::from_utf8(body).map_err(|_| tr!("the vault holds something unreadable" | "w sejfie jest coś nieczytelnego"))
 }
 
 fn vault_save(passphrase: &str, contents: &str) -> Result<(), &'static str> {
     if contents.len() > seal::PIECE {
-        return Err("the vault is full");
+        return Err(tr!("the vault is full" | "sejf jest pełny"));
     }
     let sealer = Sealer::new(passphrase.as_bytes());
     let mut body = contents.as_bytes().to_vec();
@@ -384,11 +384,11 @@ fn vault_save(passphrase: &str, contents: &str) -> Result<(), &'static str> {
 /// Open the vault, or set one up if there is none yet.
 fn vault_open() -> Option<(String, String)> {
     if fs::size(VAULT).is_err() {
-        kprintln!("There is no vault yet. Choose its passphrase; it cannot be recovered if forgotten.");
+        kprintln!("There is no vault yet. Choose its passphrase; it cannot be recovered if forgotten." | "Nie ma jeszcze sejfu. Wybierz do niego hasło; zapomnianego nie da się odzyskać.");
         let passphrase = new_passphrase()?;
         return Some((passphrase, String::new()));
     }
-    let passphrase = read_secret("Vault passphrase: ")?;
+    let passphrase = read_secret(tr!("Vault passphrase: " | "Hasło do sejfu: "))?;
     match vault_load(&passphrase) {
         Ok(contents) => Some((passphrase, contents)),
         Err(reason) => {
@@ -427,7 +427,7 @@ pub fn vault(args: &str) {
     let action = words.next().unwrap_or("list");
     let name = words.next();
     if !matches!(action, "list" | "add" | "new" | "show" | "remove") || (action != "list" && name.is_none()) {
-        kprintln!("Usage: vault [list | add <name> | new <name> [length] | show <name> | remove <name>]");
+        kprintln!("Usage: vault [list | add <name> | new <name> [length] | show <name> | remove <name>]" | "Użycie: vault [list | add <nazwa> | new <nazwa> [długość] | show <nazwa> | remove <nazwa>]");
         return;
     }
     let name = name.unwrap_or("");
@@ -447,9 +447,9 @@ pub fn vault(args: &str) {
     match action {
         "list" => {
             if entries.is_empty() {
-                kprintln!("The vault is empty. \"vault add <name>\" stores a secret, \"vault new <name>\" makes one up.");
+                kprintln!("The vault is empty. \"vault add <name>\" stores a secret, \"vault new <name>\" makes one up." | "Sejf jest pusty. \"vault add <nazwa>\" zapisuje hasło, \"vault new <nazwa>\" wymyśla nowe.");
                 if contents.is_empty() && fs::size(VAULT).is_err() {
-                    store(String::new(), "Vault created.");
+                    store(String::new(), tr!("Vault created." | "Sejf utworzony."));
                 }
             }
             for (n, _) in &entries {
@@ -458,28 +458,28 @@ pub fn vault(args: &str) {
         }
         "show" => match entries.iter().find(|(n, _)| *n == name) {
             Some((_, secret)) => kprintln!("{}", secret),
-            None => fail(name, "not in the vault"),
+            None => fail(name, tr!("not in the vault" | "nie ma w sejfie")),
         },
         "remove" => {
             if entries.iter().any(|(n, _)| *n == name) {
-                store(others(name), "Removed.");
+                store(others(name), tr!("Removed." | "Usunięto."));
             } else {
-                fail(name, "not in the vault");
+                fail(name, tr!("not in the vault" | "nie ma w sejfie"));
             }
         }
         "add" => {
-            let Some(secret) = read_secret("Secret to store: ") else { return };
+            let Some(secret) = read_secret(tr!("Secret to store: " | "Hasło do zapisania: ")) else { return };
             if secret.is_empty() || secret.contains('\t') {
-                kprintln!("Nothing stored.");
+                kprintln!("Nothing stored." | "Nic nie zapisano.");
                 return;
             }
-            store(format!("{}{}\t{}\n", others(name), name, secret), "Stored.");
+            store(format!("{}{}\t{}\n", others(name), name, secret), tr!("Stored." | "Zapisano."));
         }
         _ => {
             let length = words.next().and_then(|w| w.parse::<usize>().ok()).unwrap_or(20).clamp(8, 64);
             let secret = generate(length);
             kprintln!("{}", secret);
-            store(format!("{}{}\t{}\n", others(name), name, secret), "Stored under that name.");
+            store(format!("{}{}\t{}\n", others(name), name, secret), tr!("Stored under that name." | "Zapisano pod tą nazwą."));
         }
     }
 }
@@ -499,7 +499,7 @@ pub fn is_approved(image: &[u8]) -> bool {
 /// approve <program file>: allow this exact program to run.
 pub fn approve(args: &str) {
     if args.is_empty() {
-        kprintln!("Usage: approve <program file>");
+        kprintln!("Usage: approve <program file>" | "Użycie: approve <plik programu>");
         return;
     }
     let image = match fs::read(args) {
@@ -507,16 +507,16 @@ pub fn approve(args: &str) {
         Err(error) => return fail(args, error.text()),
     };
     if image.len() < 16 || &image[..4] != b"KXP1" {
-        return fail(args, "not a KairOS program");
+        return fail(args, tr!("not a KairOS program" | "to nie jest program KairOS"));
     }
     if is_approved(&image) {
-        kprintln!("Already approved.");
+        kprintln!("Already approved." | "Już dopuszczony.");
         return;
     }
     let line = format!("{} {}\n", hex(Sha256::digest(&image).as_bytes()), args);
     let end = fs::size(APPROVED).unwrap_or(0);
     match fs::write_at(APPROVED, end, line.as_bytes()) {
-        Ok(()) => kprintln!("Approved. This program runs for as long as its contents stay exactly as they are now."),
+        Ok(()) => kprintln!("Approved. This program runs for as long as its contents stay exactly as they are now." | "Dopuszczony. Program będzie działał, dopóki jego treść się nie zmieni."),
         Err(error) => fail(APPROVED, error.text()),
     }
 }
@@ -526,15 +526,15 @@ pub fn approve(args: &str) {
 pub fn net_log() {
     let journal = net::journal();
     if journal.is_empty() {
-        kprintln!("Nothing has been requested from the network since the system started.");
+        kprintln!("Nothing has been requested from the network since the system started." | "Od startu systemu nikt nie prosił o nic z sieci.");
         return;
     }
-    kprintln!("  time      asked by      to                                 sent  received  result");
+    kprintln!("  time      asked by      to                                 sent  received  result" | "  godzina   kto           dokąd                              wysł.    odebr.  wynik");
     for c in journal {
         let target = format!("{}{}:{}", if c.encrypted { "https://" } else { "http://" }, c.host, c.port);
         kprint!("  {:02}:{:02}:{:02}  {:<12}  {:<32}  {:>5}  {:>8}  ", c.at / 3600, c.at / 60 % 60, c.at % 60, c.who, target, c.sent, c.received);
         match c.status {
-            0 => kcolor!(RED, "failed\n"),
+            0 => kcolor!(RED, "failed\n" | "błąd\n"),
             status => kprintln!("{}", status),
         }
     }

@@ -97,6 +97,27 @@ pub fn date() -> (u32, u32, u32) {
     (packed >> 16, packed >> 8 & 0xFF, packed & 0xFF)
 }
 
+/// Whether the interface is in Polish (otherwise: in English).
+pub fn polish() -> bool {
+    syscall(9, 0, 0, 0) == 1
+}
+
+/// A text in both languages: (English, Polish).
+pub type Both = (&'static str, &'static str);
+
+/// The one for the language in use.
+pub fn pick(text: Both) -> &'static str {
+    if polish() { text.1 } else { text.0 }
+}
+
+/// `tr!("File" | "Plik")`: the text in the language in use.
+#[macro_export]
+macro_rules! tr {
+    ($en:literal | $pl:literal) => {
+        $crate::pick(($en, $pl))
+    };
+}
+
 /// Start another program. `name` is a program name or the path of a
 /// program file; `param` is handed to it as its start-up text.
 pub fn spawn(name: &str, param: &str) -> Option<u32> {
